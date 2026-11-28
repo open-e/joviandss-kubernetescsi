@@ -11,17 +11,18 @@ The other half is history: a reader years later can see why the system is the wa
 
 ## Wording
 
-A set of poor habits showed up while this document and the records derived
-from it were written. The rules below, entries of the form described under
-[Rules](#rules), name one habit each: `wrong` shows the habit, and `example`
-says the same thing plainly. Together they apply
-`rule_adr_text_plain_language_jargon_in_terms` to the words themselves.
+A set of poor habits showed up while this document and the records derived from it were written.
+Each rule below names one habit. The rules are entries of the form described under [Rules](#rules).
+In each, `wrong` shows the habit, and `example` says the same thing plainly.
+Together they apply `rule_adr_text_plain_language_jargon_in_terms` to the words themselves.
 
 ```yaml
 - name: rule_adr_wording_one_point_per_sentence
   rule: |
     A sentence makes one point. A sentence that needs a semicolon, or a
-    phrase inserted between commas, to hold together is split.
+    phrase inserted between commas, to hold together is split. A semicolon
+    that separates the items of a list, such as the choices of a question,
+    joins no sentences and stays.
   desc: |
     a long sentence makes the reader hold several clauses in mind before
     its point arrives, and a reader who skims takes only the first clause.
@@ -71,9 +72,8 @@ says the same thing plainly. Together they apply
     an inserted definition makes the sentence twice as long and pushes its
     point to the end.
   example: |
-    "Should the repair fix this finding?", with Terms holding "repair: the
-    work this document decides, each call of the iSCSI build fixed where
-    it fails".
+    "This document fixes each call of the iSCSI build where it fails.
+    Should it fix this finding too?"
   wrong: |
     "Does the repair this document decides, each call of the iSCSI build
     fixed where it fails, take this finding?"
@@ -110,23 +110,27 @@ says the same thing plainly. Together they apply
 
 - name: rule_adr_wording_question_asks_about_behaviour
   rule: |
-    A question put to a person for a decision asks about what the system
-    does, in one plain sentence. The rest follows it: what happens today
-    and what is expected; the reasons the question is open, as separate
-    bullets, each opening with its claim; and the choices, each opening
-    with a verb and ending with what it costs.
+    A question put to a person for a decision is one plain sentence. A
+    question about the system asks what the system does, not where the
+    record files a finding. The rest follows the question. First comes
+    what happens today and what is expected, where the question is about
+    the system. Then come the reasons the question is open, as separate
+    bullets, each opening with its claim. Last come the choices, each
+    opening with a verb and ending with what it costs.
   desc: |
     the person who decides thinks about what the system does. A question
     about the record's bookkeeping, such as which list a finding goes in,
-    cannot be answered without the whole record in mind.
+    cannot be answered without the whole record in mind. A question about
+    the record or the process, such as its number or where its changelog
+    lives, is asked as plainly, about the record or the process itself.
   example: |
     - **28. Should CreateSnapshot refuse a snapshot name that another volume
       already uses?** The finding is
       [bug_plugin_ctrl_create_snapshot_name_taken_on_other_volume_answers_ok](#bug_plugin_ctrl_create_snapshot_name_taken_on_other_volume_answers_ok).
       Today CreateSnapshot makes a second snapshot under the new volume and
-      answers OK; the specification and csi-sanity (csi-test v5.6.0,
+      answers OK. The specification and csi-sanity (csi-test v5.6.0,
       `pkg/sanity/controller.go:1388`) expect AlreadyExists.
-      [Question 2](#2-td_plugin_scope_every_finding_but_later_work) puts every finding in the repair, this one too. The
+      [Question 2](#2-td_plugin_scope_every_finding_but_later_work) has this document fix every finding, so it covers this one. The
       question is open for two reasons:
       - Kubernetes never sends such a request. csi-snapshotter names each
         snapshot `snapshot-<UID>` of its VolumeSnapshot, and a VolumeSnapshot's
@@ -140,10 +144,10 @@ says the same thing plainly. Together they apply
       - fix it: CreateSnapshot answers AlreadyExists, csi-sanity's test
         passes, and every create pays for the read of the pool (risk 12,
         Testing step 22, one commit and about 50 lines in Table 6);
-      - leave it as a third exception to compatibility with CSI v1.9.0, a
-        fault left to later work like those of
-        [questions 10](#10-td_plugin_rest_connections_kept_alive_reset_fix_later) and [20](#20-td_plugin_ctrl_publish_node_not_checked): csi-sanity's test keeps failing,
-        and risk 12, Testing step 22 and that cost are dropped.
+      - leave it for a later record, as
+        [questions 10](#10-td_plugin_rest_connections_kept_alive_reset_fix_later) and [20](#20-td_plugin_ctrl_publish_node_not_checked) did with their faults: csi-sanity's
+        test keeps failing, and the plugin breaks CSI v1.9.0 in a third
+        place. Risk 12, Testing step 22 and that cost are dropped.
   wrong: |
     - **28. Does the repair this document decides, each call of the iSCSI build
       fixed where it fails
@@ -361,7 +365,9 @@ A mapping holds definitions; a rule stated inside a definition has no `desc` of 
     indexes the decisions and does not restate their arguments.
 
 - name: rule_adr_text_plain_language_jargon_in_terms
-  rule: Plain language; jargon is explained once, in Terms.
+  rule: |
+    Plain language. Jargon is explained once: in Terms, or in a sentence of
+    its own before its first use.
   desc: a reader from outside the project must be able to follow the argument.
 
 - name: rule_adr_text_no_history_no_dates_in_body
@@ -374,10 +380,10 @@ A mapping holds definitions; a rule stated inside a definition has no `desc` of 
 
 - name: rule_adr_text_mood_imperative_conditional_present
   rule: |
-    The mood rule: the record describes the changes it makes in the
-    imperative mood, as a commit message of the Linux kernel does; what
+    The mood rule. The record describes the changes it makes in the
+    imperative mood, as a commit message of the Linux kernel does. What
     would follow from them, as in Consequences and Risks, is in the
-    conditional; facts about the current code and the evidence are in the
+    conditional. Facts about the current code and the evidence are in the
     present tense.
   desc: |
     the kernel's guide to submitting patches asks to "describe your
@@ -461,8 +467,10 @@ A mapping holds definitions; a rule stated inside a definition has no `desc` of 
 ```yaml
 - name: rule_adr_names_entries_named_not_numbered
   rule: |
-    Findings, gaps, compliance rules, architectural options and
-    implementation items are named `<kind>_<area>_<slug>`, not numbered.
+    Findings, gaps, compliance rules, architectural options,
+    implementation items and tactical decisions are named
+    `<kind>_<area>_<slug>`, not numbered. A tactical decision also keeps
+    the number of its question.
   desc: |
     a human reader has to keep track of what is referenced. A name says
     what the thing is; a letter and a number say nothing, are hard to
@@ -510,6 +518,10 @@ A mapping holds definitions; a rule stated inside a definition has no `desc` of 
         an implementation item: a change the record delivers, which
         implements the decision
       heading: What changes, under its stage or its commit
+    td:
+      names: |
+        a tactical decision: an answered question, with its answer
+      heading: Tactical concerns, Tactical decisions, after its number
   desc: |
     a reader knows from the first word whether the entry describes what
     is or prescribes what is done.
@@ -572,11 +584,16 @@ A mapping holds definitions; a rule stated inside a definition has no `desc` of 
     the reference point that the rest of the record and other documents
     link to: in the Appendix for findings, gaps and rules, each with a
     field table under it; in Options considered for architectural
-    options and in What changes for implementation items, both prose.
+    options and in What changes for implementation items, both prose. A
+    tactical decision has its heading in Tactical decisions: the question
+    number, then the name in code font, `` #### 3 `td_<area>_<slug>` ``.
+    Its anchor is the two joined, `#3-td_<area>_<slug>`.
   desc: |
     the heading is its own anchor and a single word, so `*` in vim and a
     link on GitHub both reach it; such headings need no self-anchor line
-    and are not listed in the Table of Contents.
+    and are not listed in the Table of Contents. A tactical decision's
+    heading starts with the number, so that the question keeps its number
+    where the reader looks for it.
 
 - name: rule_adr_names_name_is_link_or_code_font
   rule: |
@@ -747,8 +764,8 @@ before a review, and frozen once Accepted.
         matches a heading or a caption;
       - every "Table n" reference is within range;
       - every relative link points to a file that exists;
-      - every Testing step names the finding, risk or question it comes
-        from;
+      - every Testing step names what it comes from: a finding, gap, rule,
+        risk, question or implementation item;
       - no link points to the section it sits in. Exception: a section
         that numbers or catalogues its entries, where an entry is cited
         through the section's own anchor: Key observations, What changes,
@@ -778,25 +795,30 @@ before a review, and frozen once Accepted.
         and "as listed above";
       - no sentence longer than sixty characters appears twice outside
         tables;
+      - no "will" outside a quotation of someone's own words, such as an
+        Original decision;
       - no horizontal rule.
 
 - name: rule_adr_maintenance_accepted_record_is_frozen
   rule: |
     Once a record is Accepted, its text is not edited. A change of
     decision is a new record that supersedes this one, and the status
-    line of this one links it.
+    line of this one links it. A later change of this format does not
+    apply to an Accepted record: it keeps the format it was accepted in.
   desc: the frozen text is the history half of a record's value.
   wrong: an edit to an accepted record to improve its wording.
 ```
 
 ## Sections
 
-A record has the sections below, in this order; the [Skeleton](#skeleton)
-shows them empty. Each is described the same way: the sentence in bold says
-what the section is; **Answers**, the question of the reader it answers;
-then **Why**, **Example** and **Not**, and for Metadata **Parts**, the
-lines it is made of. The rules about what goes into a section follow its
-description, each as an entry of its own.
+A record has the sections below, in this order. The [Skeleton](#skeleton)
+shows them empty. Most sections are described the same way. A sentence in
+bold says what the section is. **Answers** gives the question of the reader
+it answers. Then come **Why**, **Example** and **Not**, and for Metadata
+**Parts**, the lines it is made of. The rules about what goes into a section
+follow its description, each as an entry of its own. Problem statement,
+Options considered and Tactical concerns are described in prose instead.
+Testing is described in rule entries.
 
 - **A record is one argument: the sections answer the reader's questions in
   the order they are asked, each resting on those before it and on the
@@ -954,10 +976,10 @@ with a clear understanding of the matter the record addresses.
 
 ### Priorities
 
-- **The Priorities section lists the project values that weigh on this
-  record, in the order they weigh here, each with a sentence where it needs
-  one. The values are the project's and stable; the priorities are this
-  record's order among them, and the options cite them by number; the
+- **The Priorities section lists the project values that weigh on the
+  record, in the order they weigh there, each with a sentence where it needs
+  one. The values are the project's, and they are stable. The priorities are
+  the record's order among them. The options cite them by number, and the
   number is the rank ([Names, not IDs](#names-not-ids)).**
   - **Answers:** "what do we care about here, and in which order?"
   - **Why:** an option is not good or bad in itself, only against what is
@@ -970,7 +992,8 @@ with a clear understanding of the matter the record addresses.
 ### Options considered
 
 The Options considered section lists the approaches that could address the Problem statement, at the architectural and strategic level.
-The options are mutually exclusive.
+Where the problem has parts that are decided apart, the options come in groups, one group per part, and the Decision names the option adopted in each group.
+The options of a group are mutually exclusive.
 Where they are not, that is most likely a question of scope.
 It should be clear in which aspects they exclude one another.
 For a question of scope, each option estimates the time and the number of changes needed to deliver each part or component.
@@ -1007,12 +1030,13 @@ It does not go into detail on what exactly is changed or implemented; it sketche
     weighed
     ([One problem, one record, one at a time](#one-problem-one-record-one-at-a-time)),
     so they are finalized here.
-- **The rationale names each priority, with the price that is accepted and
+- **The rationale names each priority, the price the record accepts, and
   what stays without a guard. For a choice with contenders, one sentence
   then tells a reader with another order of priorities which option they
   would pick.**
   - **Why:** a reason that names its priority can be checked against the
-    options, and a price that is stated was accepted, not overlooked.
+    options. A price the rationale states shows that the author accepted
+    it and did not overlook it.
   - **Not:** a rationale of benefits only.
 - **Where question decisions shape the delivery, a paragraph names them
   with their question numbers and links them in Tactical decisions.**
@@ -1072,7 +1096,8 @@ It does not go into detail on what exactly is changed or implemented; it sketche
 - **Each risk has the concrete failure, as something that would be seen,
   and its guard, or the plain statement that it has none.**
   - **Why:** a failure described concretely can be tested and watched for;
-    a risk without a guard, said so, is a price accepted knowingly.
+    a risk that the record says has no guard is a price it accepts
+    knowingly.
   - **Not:** "may cause problems".
 
 ### Affected systems and files
@@ -1130,9 +1155,9 @@ It does not go into detail on what exactly is changed or implemented; it sketche
 
 - name: rule_adr_testing_step_names_case_condition_and_source
   rule: |
-    Each step names one corner case, what has to hold there, and the
-    finding, risk or question it comes from. It says where only when the
-    case can be seen in one place alone. An agent other than the author
+    Each step names one corner case, what has to hold there, and what it
+    comes from: a finding, gap, rule, risk, question or implementation
+    item. It says where only when the case can be seen in one place alone. An agent other than the author
     has to be able to build a test from it.
   desc: |
     a step is what a test is built from later. Who runs the test, what
@@ -1140,7 +1165,8 @@ It does not go into detail on what exactly is changed or implemented; it sketche
     written, not when the record is, so they belong to the test.
   parts: |
     - the corner case: the edge or the condition, with a link to the
-      finding, risk or question it comes from;
+      finding, gap, rule, risk, question or implementation item it comes
+      from;
     - what has to hold there, as something someone can observe: a status, a
       reply, a log line, what is left on the appliance; and what counts as
       a result when the case cannot be brought about, so that an unknown
@@ -1201,8 +1227,9 @@ It does not go into detail on what exactly is changed or implemented; it sketche
 The Tactical concerns section holds what the author, often an agent, cannot settle from the code and the evidence,
 and what a human has to explain or decide.
 
-Its subsection `Open questions` holds the open questions and the ambiguities still to be addressed;
-its subsection `Tactical decisions` holds the questions with their answers.
+Its subsection `Open questions` holds the open questions and the ambiguities still to be addressed.
+Its subsection `Tactical decisions` holds the questions with their answers.
+It may hold questions of every kind: about what the system does, about the record itself, such as its number or its scope, or about how the work is delivered.
 
 It gives agents and humans one place to record their questions about the record,
 so that the questions do not overlap or get scattered around the code base, and the decisions on each problem are easy to find and track.
@@ -1221,6 +1248,7 @@ The `Tactical decisions` subsection holds the questions and their answers, with 
 Each answered question gets a heading that starts with its number, followed by a name to refer to it by, starting with `td`, in the same format as `impl` or `bug`.
 
 There is one `####` subsection for each question, with the choices it was made between where there were some, who decided it, and a link to the section that argues it.
+Its fields are those of the [Skeleton](#skeleton): Question, Choices where there were some, Decision, Original decision where the decision came through an agent, Decided by, and References.
 It answers what was decided along the way, by whom, where it was discussed, and which code blocks or other assets relate to it.
 The subsection keeps who decided what, so that a decision is neither taken for a fact nor reopened by accident.
 It indexes the decisions and does not restate their arguments.
@@ -1272,7 +1300,7 @@ It indexes the decisions and does not restate their arguments.
   |---|---|---|
   | Code segments | the implementation of the important parts of the code, such as a critical algorithm; for a REST client, the paging: how the pages are loaded and how several pages are merged | one fenced code block per segment, each under a bold line that says what it implements and links to its implementation item, with a sentence or two on what it does |
   | Compliance matrix | where the code stands on each rule | a numbered table with one row per checked unit, such as a call, and a second with one row per rule |
-  | Dead code | where the record has the part: the code it considers dead, each item with the explanation of why, what becomes of it, and its code | a bullet list by kind (files, functions, fields, keys); each item with its place, why it is dead, what becomes of it, and its code under it: as it is, for an item that stays, or as the diff that removes it, for an item that goes |
+  | Dead code | where the record has the part: the code it considers dead, each item with the explanation of why, what becomes of it, and its code | a bullet list by kind (files, functions, types, fields, keys); each item with its place, why it is dead, what becomes of it, and its code under it: as it is, for an item that stays, or as the diff that removes it, for an item that goes |
   | Evidence | the sources the facts come from, how they were checked, and what the check cannot show | a numbered table, one row per source: Source, What it is, Use; then one sentence on which source wins when two disagree |
   | Evidence gaps | what no source shows | one `gap_` heading per gap with a field table; then what the attempts to close them covered, and how the rest would be closed |
   | Finding catalogues | the findings, one catalogue per subject | one `###` section per catalogue, one finding heading per entry with a field table |
@@ -1286,7 +1314,7 @@ It indexes the decisions and does not restate their arguments.
   considers dead, each item with the explanation of why.** The part says how
   it was checked that nothing reaches the code, and that the check shows
   only today's use. Each item then says what becomes of it: the work uses
-  it, later work may need it, or it is removed.
+  it, a later record may need it, or it is removed.
   - **Why:** "dead" is a claim. A reader has to see what shows that nothing
     reaches the code, and that it says nothing about later use.
   - **Not:** an item listed as dead without the check behind it; code the
@@ -1344,7 +1372,7 @@ It indexes the decisions and does not restate their arguments.
   - **Not:** a field left empty; a field present in some entries of a
     catalogue and absent in others without a reason.
 - **Every finding has an "Assigned to" row: the implementation item, stage
-  or commit of this record that takes it, as a link; or, when the record
+  or commit of the record that takes it, as a link; or, when the record
   leaves it, the record, design or tracker entry that takes it; or "not
   assigned" with the reason.**
   - **Why:** a reader who lands on a finding sees who has it without
@@ -1413,7 +1441,7 @@ It indexes the decisions and does not restate their arguments.
 Date: YYYY-MM-DD (<decision>); written down YYYY-MM-DD
 Driver: <name>
 Approver: <name>
-Code: commit `<hash>`, called "the current code"; line numbers refer to it
+Code: commit `<hash>`, called "the current code". Line numbers refer to it.
 Implementation: the [What changes](#what-changes) section, <how delivered>
 
 ## Status
@@ -1468,6 +1496,8 @@ reaches: what it changes and what it leaves alone>
 
 Advantages: ... (priority k)
 Disadvantages: ... (priorities n, m)
+
+<for a group where only one option was considered, its one option:>
 
 #### aopt_<area>_<slug>
 
@@ -1537,7 +1567,7 @@ Re-evaluate when ...
 ## Testing
 [Testing](#testing)
 
-1. **<corner case>** ([<finding, risk or question>](#<anchor>)). <What has
+1. **<corner case>** ([<finding, gap, rule, risk, question or item>](#<anchor>)). <What has
    to hold there, as something observed, and what counts as a result when
    the case cannot be brought about; where, only when the case can be seen
    in one place alone. One sentence for a simple case, the sequence and the
@@ -1553,16 +1583,26 @@ Re-evaluate when ...
 explanation from a human. Once a question has a clear answer, or a human has
 decided it, the question moves with its answer to `Tactical decisions`.>
 
-- **1. <question>?** <why it is still open; the choices it is between,
-  where there are some>
+- **1. <the question, in one plain sentence>?** <for a question about the
+  system: what happens today, and what is expected>
+
+  The question is open for <n> reasons:
+  - <a reason, opening with its claim>
+
+  The choices:
+  - <a verb and what is done>: <what it costs>;
+  - <a verb and what is done>: <what it costs>.
 
 ### Tactical decisions
 [Tactical_decisions](#tactical-decisions)
 
-#### 1 `td_<slug>`
+#### 1 `td_<area>_<slug>`
 
 **Question**
 <the text of the question>
+
+**Choices**
+<the choices the decision was made between, where there were some>
 
 **Decision**
 <the text of the decision>
@@ -1574,7 +1614,8 @@ decided it, the question moves with its answer to `Tactical decisions`.>
 <who made the decision>
 
 **References**
-<where it is argued>
+<where it is argued and discussed; the code blocks or other assets it
+relates to>
 
 ## Relationship to other designs
 [Relationship_to_other_designs](#relationship-to-other-designs)
@@ -1628,8 +1669,8 @@ or two>
 [Dead_code](#dead-code)
 
 <only where the record has dead code: how it was checked that nothing
-reaches it, and what becomes of each item: used by the work, needed by later
-work, or removed>
+reaches it, and what becomes of each item: used by the work, needed by a
+later record, or removed>
 
 **Functions**
 
@@ -1646,7 +1687,7 @@ work, or removed>
   <the diff that removes it and nothing else>
   ```
 
-**Types**, **Fields**, **Keys**: the same.
+**Files**, **Types**, **Fields** and **Keys**: the same.
 
 ### Evidence
 [Evidence](#evidence)
