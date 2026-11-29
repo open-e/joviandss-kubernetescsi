@@ -71,7 +71,8 @@ time limit, its `--timeout` flag. That flag is an argument of the sidecar's
 container in the controller manifest
 (`deploy/joviandss/iscsi/joviandss-csi-controller.yaml`, and
 `deploy/joviandss/nfs/joviandss-csi-controller.yaml` for NFS), not a key of the
-plugin's config file. When the flag is not set, both sidecars wait 15 seconds.
+plugin's config file. When the flag is not set, the shipped `csi-attacher`
+waits 15 seconds and the shipped `csi-provisioner` 10 seconds.
 
 JovianDSS often needs longer than that:
 
@@ -80,7 +81,7 @@ JovianDSS often needs longer than that:
 - **Deleting a volume** in a pool of a hundred volumes or more can take up to
   about two minutes.
 
-With 15 seconds, the sidecar gives up while the plugin is still working, and
+With these defaults, the sidecar gives up while the plugin is still working, and
 sends the call again later. The volume is attached or deleted in the end, but
 only after a few retries, slower, and with errors such as a deadline exceeded
 in the events of the volume.
