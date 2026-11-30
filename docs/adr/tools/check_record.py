@@ -190,7 +190,16 @@ for i, l in enumerate(lines, 1):
 
 # duplicated sentences (longer than 60 chars), outside tables: two catalogue
 # entries may legitimately share a cell such as "Finding: [name](#name);"
-body = " ".join(l for l in lines if not l.startswith("|"))
+# The lines of a fenced code block are code, not text of the record, and
+# the README leaves them unchecked: two diffs may remove the same lines.
+prose, in_fence = [], False
+for l in lines:
+    if l.lstrip().startswith("```"):
+        in_fence = not in_fence
+        continue
+    if not in_fence and not l.startswith("|"):
+        prose.append(l)
+body = " ".join(prose)
 sent = Counter()
 for s in re.split(r"(?<=[.;])\s+", re.sub(r"\s+", " ", body)):
     s = s.strip()
