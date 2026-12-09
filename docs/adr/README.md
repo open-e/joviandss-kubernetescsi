@@ -720,6 +720,377 @@ A mapping holds definitions; a rule stated inside a definition has no `desc` of 
   wrong: a rename whose links are fixed in a later commit.
 ```
 
+## References
+
+A record refers by name to the things it describes: findings, evidence gaps,
+compliance rules, architectural options, implementation items, tactical
+decisions and tables. This section describes each kind of name in one place.
+Each kind links the rules that govern it, and those rules stay where they are.
+
+Every name but a table's tag has the form `<kind>_<area>_<slug>`. The kind
+says what is named. The area says which system it belongs to. The slug catches
+its essence, object first ([Names, not IDs](#names-not-ids)). These rules hold
+for every kind:
+
+- A name has lower-case letters, digits and underscores only, so that it is
+  its own anchor.
+- A name is chosen once and never changed after it is referenced. A changed
+  understanding gets a new name, and the registry marks the old one
+  superseded.
+- A name is a link to its heading wherever it is mentioned. A name without a
+  heading in the record is written in code font, without a link.
+- Names have no order. A record lists them, or names their group, and never
+  gives a range of names.
+- Every name is registered in the registry of names, which also maps the older
+  letter-and-number IDs to names
+  ([Maintaining a record](#maintaining-a-record)).
+
+| Kind | Names | Heading |
+|---|---|---|
+| `bug` | behaviour of the code that is wrong | Appendix, the catalogue of its subject |
+| `crash` | a panic the code can reach | Appendix, Crashes |
+| `dataloss` | a wrong result that loses or corrupts data | Appendix |
+| `security` | a finding of the security review | Appendix, Security findings |
+| `gap` | evidence that is missing | Appendix, Evidence gaps |
+| `rule` | a compliance rule the code is checked against | Appendix, What "compliant" means |
+| `aopt` | an architectural option: a way the problem could be solved | Options considered |
+| `impl` | an implementation item: a change the record delivers, which implements the decision | What changes, under its stage or its commit |
+| `td` | a tactical decision: an answered question, with its answer | Tactical concerns, Tactical decisions, after its number |
+| `tbl` | a numbered table | the table's caption |
+
+Each kind is described below: what it names, where its heading stands, its
+form, what it links to, and the rules that govern it. An example follows each,
+an entry as a record writes it.
+
+### Findings: `bug_`, `crash_`, `dataloss_` and `security_`
+
+A finding describes what is: a fault of the code. There are four kinds. A
+`bug` is behaviour of the code that is wrong. A `crash` is a panic the code
+can reach. A `dataloss` is a wrong result that loses or corrupts data. A
+`security` finding comes from the security review.
+
+Each finding has a `####` heading in the Appendix. A `bug` stands in the
+catalogue of its subject, which is a `###` section of its own. A `crash`
+stands under Crashes, a `security` finding under Security findings, and a
+`dataloss` in the Appendix. The Appendix describes each finding once. The rest
+of the record refers to it by its name.
+
+Under its heading, a finding has a field table: two columns without a header,
+the field in the first and its value in the second. The fields come in this
+order. Where gives the file, line and function, or the call. What happens
+gives the fault, in the present tense. Effect says what a user or a caller
+sees, where that is not plain from the fault. Evidence names what shows the
+fault: a recording, a live run, a code reading, or another document's finding.
+Assigned to says who takes the finding. A catalogue opens with one or two
+sentences on what its entries have in common. It may name the parts of the
+fault in its own words, the same in every entry.
+
+Assigned to links the implementation item, stage or commit of the record that
+takes the finding. When the record leaves the finding, the row names the
+record, design or tracker entry that takes it, or says "not assigned" with the
+reason. The row says who has the finding, not that it is fixed, so it stays
+true before and after the work. The implementation item names the finding in
+return, so a reader goes from the fault to its fix and back. A Testing step
+may name the finding it comes from.
+
+The rules behind this are under [Names, not IDs](#names-not-ids) and
+[Appendix](#appendix).
+
+#### Example
+
+A `bug` whose fault shows only on a newer version of a system the code depends
+on. Its Effect says what the fault leaves behind, and Assigned to links its
+item and stage.
+
+```markdown
+#### bug_plugin_nfs_volume_snapshot_mount_private_path_dies_on_guest_volume_type
+
+| | |
+|---|---|
+| Where | [`OpenEJovianDSSNFSPlugin.pm:198-212`](../../OpenEJovianDSSNFSPlugin.pm#L198-L212), `volume_snapshot_mount_private_path`. `_path` calls it for a snapshot ([`:184-195`](../../OpenEJovianDSSNFSPlugin.pm#L184-L195)) |
+| What happens | it turns the volume type into a directory with pve-storage's table of directories by content type. The table has `images`, but not `vm-vol`, `vm-state` or `ct-vol`, so the function dies with `unknown vtype`. The parser that the plugin inherits answers these types as soon as the plugin reports version 17 |
+| Effect | the plugin cannot give the path of any snapshot of a guest volume, so every rollback fails. It fails at [`:507`](../../OpenEJovianDSSNFSPlugin.pm#L507), after the snapshot was published as a share and mounted, and before the cleanup of [`:654-686`](../../OpenEJovianDSSNFSPlugin.pm#L654-L686) runs. So the snapshot's share stays on the appliance, and stays mounted on the node |
+| Evidence | code reading against pve-storage `src/PVE/Storage/Plugin.pm:905-913` and `:1052-1060` |
+| Assigned to | [impl_plugin_nfs_snapshot_paths_guest_volume_type_normalised](#impl_plugin_nfs_snapshot_paths_guest_volume_type_normalised), stage 1 |
+```
+
+### `gap_`
+
+A gap names evidence that is missing. It is one of two kinds: a request that
+the code sends differently from the evidence, or a situation that no source
+has recorded. A gap says what no source shows.
+
+Each gap has a `####` heading in the Appendix, under Evidence gaps. Its field
+table holds four fields. Kind is one of the two above. What differs, for a
+request, or Situation, for a situation, says what is missing. Why it matters
+says what depends on it, or names the code that does. Result says what the
+attempts to close the gap showed, and the finding it became, if any. After the
+gaps, the part says what those attempts covered, and how the rest would be
+closed.
+
+A Testing step may name the gap it comes from, and a gap that became a finding
+links it in Result.
+
+The rules behind this are under [Names, not IDs](#names-not-ids) and
+[Appendix](#appendix).
+
+#### Example
+
+A situation never recorded. Why it matters names what rests on it, and Result
+says why it is still open and who closes it.
+
+```markdown
+#### gap_lab_node_with_storage_api_v17
+
+| | |
+|---|---|
+| Kind | a situation never recorded |
+| Situation | either plugin on a node that runs libpve-storage-perl 9.1.17 or later |
+| Why it matters | every finding of [Version 17 in the current code](#version-17-in-the-current-code) shows only there, and so do Testing steps 2 to 11 and 13, and the newer node of step 12 |
+| Result | not run. When the lab was read, its nodes ran libpve-storage-perl 9.1.16 ([Measurements](#measurements)). The user upgrades them ([question 9](#9-td_lab_pve_91_cluster_upgraded_for_testing)) |
+```
+
+### `rule_`
+
+A rule names a requirement that the code is checked against. It says what must
+hold, not what the code does.
+
+Each rule has a `####` heading in the Appendix, under What "compliant" means.
+Its field table has two fields. Requirement says what must hold. Checked
+against names the source or the tool that shows it. Where a record checks the
+code against its rules, the Compliance matrix in the Appendix shows where the
+code stands on each rule. It is a numbered table with one row per checked
+unit, such as a call, and a second with one row per rule.
+
+An implementation item names the rules it meets. A Testing step may name the
+rule it comes from.
+
+The rules of this document use the same kind, with the area `adr`. They are
+not headings. They are entries of the form described under [Rules](#rules),
+such as `rule_adr_names_kind_comes_first`.
+
+The rules behind this are under [Names, not IDs](#names-not-ids) and
+[Appendix](#appendix).
+
+#### Example
+
+A requirement taken from the change log of an API, and checked against it.
+
+```markdown
+#### rule_pve_api_v17_every_guest_volume_type_handled
+
+| | |
+|---|---|
+| Requirement | every place that reads a type from `parse_volname` treats `images`, `vm-vol`, `vm-state` and `ct-vol` alike. This holds for the plugin's own parser and for an inherited one |
+| Checked against | the `ApiChangeLog`, version 17, the volume types |
+```
+
+### `aopt_`
+
+An architectural option names a way the problem could be solved, at the
+architectural and strategic level. The options are what the Decision chooses
+between.
+
+Each option has a `####` heading in Options considered. Where the problem has
+parts that are decided apart, the options come in groups, one group per part.
+The options of a group exclude one another, and the text makes clear in which
+aspects. The Decision names the option adopted in each group.
+
+An option is prose. It shows its context and its strategy for the Problem
+statement. It says which modules and systems it changes, and which it leaves
+alone. It states its trade-offs against the priorities honestly, with its
+disadvantages. It sketches the general direction and what sets it apart from
+the other options. The detail of the change belongs in What changes. An option
+set up to lose, or one without a disadvantage, is a bad sign. Where only one
+option was considered, its text says so, explains why, and gives the price of
+that option.
+
+The rules behind this are under [Names, not IDs](#names-not-ids) and
+[Options considered](#options-considered).
+
+#### Example
+
+The smallest option of a group. Its scope names what it changes and what it
+leaves, and its trade-offs cite the priorities by number.
+
+```markdown
+#### aopt_plugin_api_v17_version_raised_only
+
+**Raise the version, and fix only what that breaks.** Both plugins report 17.
+The iSCSI plugin keeps answering `images`. The NFS plugin's snapshot path and
+rollback diagnostic accept the types its inherited parser now answers. The
+option changes the two `api()` functions, these two places in the NFS plugin
+and a small helper. It leaves the iSCSI plugin's code paths, `plugindata`, the
+properties and the dialog as they are.
+
+Advantages: it is the smallest change, in three small commits (priority 4).
+Nothing changes on the iSCSI plugin's code paths, so its storages behave as
+today (priorities 1, 2).
+Disadvantages: the iSCSI plugin's VM states stay listed as VM disks. No
+storage can be restricted to a guest type. The two plugins report types
+differently (priority 3). The dialog lists every option in one section
+(priority 3). A property name that pve-storage takes later still leaves both
+plugins out (priority 5).
+```
+
+### `impl_`
+
+An implementation item names a change the record delivers, which implements
+the decision. The change may take any form: a repair, a new file, a tool or a
+setting. A decision governs only through the work, so each item is written
+precisely enough that someone who took no part in the discussion can do it,
+and a reviewer can tell when it is done.
+
+Each item has a `####` heading in What changes. It stands under its stage, or
+under the commit that has to come before stage 1. The stages give the commits
+in order. The record's `impl_` headings are the `impl_` names in the
+registry's list of implementation items
+([Maintaining a record](#maintaining-a-record)).
+
+It opens with a sentence in bold that gives the change in the imperative mood.
+Then it says why, how, and what must hold once it is done.
+What must hold is what makes the item checkable: an item without it cannot be checked.
+The mechanism is described in the item and nowhere else.
+It isser should include code, diff, alorithm in mermaid format or reference one in Appendix under Code segments.
+In appendix under a bold line that links back to the item, and the item links to it.
+The unit tests that show the item works are the implementer's, not the record's.
+
+An item names the findings it closes and the rules it meets. Each of those
+findings names the item in its Assigned to row. A Testing step may name the
+item it comes from.
+
+The rules behind this are under [Names, not IDs](#names-not-ids),
+[What changes](#what-changes), [Appendix](#appendix) and
+[Skeleton](#skeleton).
+
+#### Example
+
+A one-line change of code. The item gives the places, the order against the
+other items, the finding it closes, the rule it meets, the link to its code
+segment, and what must hold.
+
+```markdown
+#### impl_plugin_api_version_17_reported
+
+**Raise the highest version both plugins answer to 17.** Set
+`$supported_apiver_max` to 17 in both `api()` functions
+([`:113`](../../OpenEJovianDSSPlugin.pm#L113),
+[`OpenEJovianDSSNFSPlugin.pm:57`](../../OpenEJovianDSSNFSPlugin.pm#L57)). Keep
+the lowest at 9 ([question 8](#8-td_plugin_api_lowest_version_9_kept)). Keep
+the rule as well: answer the pve-storage version where it is in range, and the
+highest version otherwise. This item comes after stage 1, which makes every
+place accept the types that version 17 brings. `PVE::Storage::APIVER` is fixed
+when the plugin compiles, so a unit test sees one version per process
+([`tests/api_compat_test.pl:110-126`](../../tests/api_compat_test.pl#L110-L126)).
+Closes
+[bug_plugin_api_reports_15_on_api_v17_host](#bug_plugin_api_reports_15_on_api_v17_host).
+Meets
+[rule_pve_api_version_reported_is_host_version_within_supported_range](#rule_pve_api_version_reported_is_host_version_within_supported_range).
+The diff is under [Code segments](#code-segments). What must hold: both
+plugins answer 17 on pve-storage 9.1.17 and later, and 16 on 9.1.12 to 9.1.16.
+Below that they answer the pve-storage version. On a later version they answer
+17, as long as pve-storage still accepts it.
+```
+
+### `td_`
+
+A tactical decision names a question that was answered, with its answer. The
+questions hold what the author cannot settle from the code and the evidence,
+and what a human has to explain or decide. They may be about what the system
+does, about the record itself, or about how the work is delivered.
+
+A question starts in Open questions, under Tactical concerns. There it has no
+name yet. It is a bullet with its number in bold. It holds what is asked, why
+it is still open, and the choices it is between, but nothing of its answer.
+Once answered, it moves to Tactical decisions with its number kept. Its
+heading starts with that number, then the name in code font:
+`` #### 3 `td_<area>_<slug>` ``. Its anchor is the two joined,
+`#3-td_<area>_<slug>`. No question number appears twice.
+
+A tactical decision has the fields of the [Skeleton](#skeleton): Question,
+Choices where there were some, Decision, Original decision where the decision
+came through an agent, Decided by, and References. References links the
+section that argues the decision, and the code blocks or other assets that
+relate to it. The entry keeps who decided what, so that a decision is neither
+taken for a fact nor reopened by accident. It indexes the decision and does
+not restate its argument.
+
+The rules behind this are under [Names, not IDs](#names-not-ids) and
+[Tactical concerns](#tactical-concerns).
+
+#### Example
+
+A question raised by a review and answered by the user through an agent.
+Original decision quotes the user's words, and Decision gives what follows
+from them.
+
+```markdown
+#### 26 `td_plugin_ssl_cert_verify_default_1`
+
+**Question**
+Should `ssl_cert_verify` get the default 1, so that the add dialog keeps an
+unticked box?
+
+**Choices**
+
+- give `ssl_cert_verify` the default `1` in stage 3: an unticked box in the
+  add dialog is stored as `ssl_cert_verify 0`, and a storage without the
+  option behaves as today;
+- leave it without a default: the add dialog drops an unticked box, and an
+  operator cannot choose there not to verify a certificate.
+
+**Decision**
+Stage 3 gives `ssl_cert_verify` the default `1`, the value the code applies
+when the option is unset (`OpenEJovianDSS/Common.pm:474-479`, `:1308-1311`;
+jdssc `jdssc/jdssc/jovian_common/rest_proxy.py:95`). The add dialog then
+stores an unticked box as `ssl_cert_verify 0`, where it dropped it before
+(pve-manager `www/manager6/storage/CustomEdit.js:139-156`). Testing step 11
+checks it.
+
+**Original decision**
+> 1 yes
+
+**Decided by**
+the user
+
+**References**
+[impl_plugin_web_ui_metadata_display_name_titles_advanced](#impl_plugin_web_ui_metadata_display_name_titles_advanced); Testing step 11
+```
+
+### `tbl_`
+
+A table tag names a numbered table of the record. It has the form `tbl_<tag>`,
+not `<kind>_<area>_<slug>`.
+
+A table has no heading. Its tag stands in its caption,
+`` **Table n — Title** · `tbl_tag` ``, on the line above the table. Every
+table but a field table carries a number, whether the text refers to it or
+not. A field table is found by the heading it stands under.
+
+The numbers follow the order of appearance. A table inserted or removed
+renumbers the tables after it, and every "Table n" reference is updated in the
+same change. The text refers to a table as "Table n". The List of Tables lists
+each numbered table with its tag and its title, so that a reader finds a table
+by its number there.
+
+The rules behind this are under [Navigation](#navigation) and
+[List of Tables](#list-of-tables).
+
+#### Example
+
+A caption with its tag, and the table under it. The example shows its first
+two rows.
+
+```markdown
+**Table 3 — Where the current code reads a volume type** · `tbl_volume_type_sites`
+
+| Where | Today | If the place gets a new type and is not changed |
+|---|---|---|
+| [`OpenEJovianDSSPlugin.pm:420`](../../OpenEJovianDSSPlugin.pm#L420), `_path` | `images` gets the device of the LUN record, or the device the appliance names. Any other type gets `filesystem_path` | a VM disk resolves to a file path under the storage's `path` |
+| [`:677`](../../OpenEJovianDSSPlugin.pm#L677), `volume_import` | refuses any type but `images` | the plugin refuses every offline migration into the storage |
+<7 more rows, one per place>
+```
+
 ## Maintaining a record
 
 The rules below are entries of the form described under [Rules](#rules).
@@ -1043,6 +1414,37 @@ It does not go into detail on what exactly is changed or implemented; it sketche
   - **Why:** a reader of this section alone would otherwise miss decisions
     that shape the delivery.
 
+### Tactical concerns
+
+The Tactical concerns section holds what the author, often an agent, cannot settle from the code and the evidence,
+and what a human has to explain or decide.
+
+Its subsection `Open questions` holds the open questions and the ambiguities still to be addressed.
+Its subsection `Tactical decisions` holds the questions with their answers.
+It may hold questions of every kind: about what the system does, about the record itself, such as its number or its scope, or about how the work is delivered.
+
+It gives agents and humans one place to record their questions about the record,
+so that the questions do not overlap or get scattered around the code base, and the decisions on each problem are easy to find and track.
+This is expected to help agents avoid asking a question twice, and to understand the record better.
+A question that is trivial, and follows clearly from the Options considered and the Problem statement, does not go into Tactical concerns, unless the user adds it.
+Agents may write the answers to questions when the user asks them to.
+
+An open question holds what is asked, why it is still open and, where there are some, the choices it is between, and nothing of its answer.
+Once answered, it moves to the `Tactical decisions` subsection with its answer, the choices the answer was made between and who decided it.
+
+Whoever answers the questions must see clearly which of them are undecided and need attention.
+Whoever reviews the record and the internal logic of its decisions has to see what was asked, and what was decided.
+
+The `Tactical decisions` subsection holds the questions and their answers, with their numbers kept.
+
+Each answered question gets a heading that starts with its number, followed by a name to refer to it by, starting with `td`, in the same format as `impl` or `bug`.
+
+There is one `####` subsection for each question, with the choices it was made between where there were some, who decided it, and a link to the section that argues it.
+Its fields are those of the [Skeleton](#skeleton): Question, Choices where there were some, Decision, Original decision where the decision came through an agent, Decided by, and References.
+It answers what was decided along the way, by whom, where it was discussed, and which code blocks or other assets relate to it.
+The subsection keeps who decided what, so that a decision is neither taken for a fact nor reopened by accident.
+It indexes the decisions and does not restate their arguments.
+
 ### What changes
 
 - **The What changes section describes the work: the commits in order,
@@ -1222,37 +1624,6 @@ It does not go into detail on what exactly is changed or implemented; it sketche
     and carries lab details.
 ```
 
-### Tactical concerns
-
-The Tactical concerns section holds what the author, often an agent, cannot settle from the code and the evidence,
-and what a human has to explain or decide.
-
-Its subsection `Open questions` holds the open questions and the ambiguities still to be addressed.
-Its subsection `Tactical decisions` holds the questions with their answers.
-It may hold questions of every kind: about what the system does, about the record itself, such as its number or its scope, or about how the work is delivered.
-
-It gives agents and humans one place to record their questions about the record,
-so that the questions do not overlap or get scattered around the code base, and the decisions on each problem are easy to find and track.
-This is expected to help agents avoid asking a question twice, and to understand the record better.
-A question that is trivial, and follows clearly from the Options considered and the Problem statement, does not go into Tactical concerns, unless the user adds it.
-Agents may write the answers to questions when the user asks them to.
-
-An open question holds what is asked, why it is still open and, where there are some, the choices it is between, and nothing of its answer.
-Once answered, it moves to the `Tactical decisions` subsection with its answer, the choices the answer was made between and who decided it.
-
-Whoever answers the questions must see clearly which of them are undecided and need attention.
-Whoever reviews the record and the internal logic of its decisions has to see what was asked, and what was decided.
-
-The `Tactical decisions` subsection holds the questions and their answers, with their numbers kept.
-
-Each answered question gets a heading that starts with its number, followed by a name to refer to it by, starting with `td`, in the same format as `impl` or `bug`.
-
-There is one `####` subsection for each question, with the choices it was made between where there were some, who decided it, and a link to the section that argues it.
-Its fields are those of the [Skeleton](#skeleton): Question, Choices where there were some, Decision, Original decision where the decision came through an agent, Decided by, and References.
-It answers what was decided along the way, by whom, where it was discussed, and which code blocks or other assets relate to it.
-The subsection keeps who decided what, so that a decision is neither taken for a fact nor reopened by accident.
-It indexes the decisions and does not restate their arguments.
-
 ### Relationship to other designs
 
 - **The Relationship to other designs section says what stands next to the
@@ -1404,6 +1775,9 @@ It indexes the decisions and does not restate their arguments.
 - [Priorities](#priorities)
 - [Options_considered](#options-considered)
 - [Decision](#decision)
+- [Tactical_concerns](#tactical-concerns)
+  - [Open_questions](#open-questions)
+  - [Tactical_decisions](#tactical-decisions)
 - [What_changes](#what-changes)
   - [Before_stage_1_<slug>](#before-stage-1-<slug>)
   - [Stage_1_<slug>](#stage-1-<slug>)
@@ -1411,9 +1785,6 @@ It indexes the decisions and does not restate their arguments.
 - [Risks](#risks)
 - [Affected_systems_and_files](#affected-systems-and-files)
 - [Testing](#testing)
-- [Tactical_concerns](#tactical-concerns)
-  - [Open_questions](#open-questions)
-  - [Tactical_decisions](#tactical-decisions)
 - [Relationship_to_other_designs](#relationship-to-other-designs)
   - [Future_work_<slug>](#future-work-<slug>)
 - [Advice](#advice)
@@ -1517,6 +1888,50 @@ priority> first would choose [aopt_<area>_<slug>](#aopt_<area>_<slug>).
 <where question decisions shape the delivery: the paragraph naming them, with
 their question numbers and links to them in Tactical decisions>
 
+## Tactical concerns
+[Tactical_concerns](#tactical-concerns)
+
+### Open questions
+[Open_questions](#open-questions)
+
+<The questions that are not clear to the agent and need an explicit
+explanation from a human. Once a question has a clear answer, or a human has
+decided it, the question moves with its answer to `Tactical decisions`.>
+
+- **1. <the question, in one plain sentence>?** <for a question about the
+  system: what happens today, and what is expected>
+
+  The question is open for <n> reasons:
+  - <a reason, opening with its claim>
+
+  The choices:
+  - <a verb and what is done>: <what it costs>;
+  - <a verb and what is done>: <what it costs>.
+
+### Tactical decisions
+[Tactical_decisions](#tactical-decisions)
+
+#### 1 `td_<area>_<slug>`
+
+**Question**
+<the text of the question>
+
+**Choices**
+<the choices the decision was made between, where there were some>
+
+**Decision**
+<the text of the decision>
+
+**Original decision**
+<where the decision came through an agent, the user's own words>
+
+**Decided by**
+<who made the decision>
+
+**References**
+<where it is argued and discussed; the code blocks or other assets it
+relates to>
+
 ## What changes
 [What_changes](#what-changes)
 
@@ -1573,49 +1988,6 @@ Re-evaluate when ...
    in one place alone. One sentence for a simple case, the sequence and the
    timing for a scenario.>
 
-## Tactical concerns
-[Tactical_concerns](#tactical-concerns)
-
-### Open questions
-[Open_questions](#open-questions)
-
-<The questions that are not clear to the agent and need an explicit
-explanation from a human. Once a question has a clear answer, or a human has
-decided it, the question moves with its answer to `Tactical decisions`.>
-
-- **1. <the question, in one plain sentence>?** <for a question about the
-  system: what happens today, and what is expected>
-
-  The question is open for <n> reasons:
-  - <a reason, opening with its claim>
-
-  The choices:
-  - <a verb and what is done>: <what it costs>;
-  - <a verb and what is done>: <what it costs>.
-
-### Tactical decisions
-[Tactical_decisions](#tactical-decisions)
-
-#### 1 `td_<area>_<slug>`
-
-**Question**
-<the text of the question>
-
-**Choices**
-<the choices the decision was made between, where there were some>
-
-**Decision**
-<the text of the decision>
-
-**Original decision**
-<where the decision came through an agent, the user's own words>
-
-**Decided by**
-<who made the decision>
-
-**References**
-<where it is argued and discussed; the code blocks or other assets it
-relates to>
 
 ## Relationship to other designs
 [Relationship_to_other_designs](#relationship-to-other-designs)
