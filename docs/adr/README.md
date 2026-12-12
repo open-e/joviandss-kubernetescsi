@@ -1163,7 +1163,7 @@ before a review, and frozen once Accepted.
         record's own number, "this design", "this record", "this ADR",
         "the design" and "the design's" in upper or lower case (another
         design is cited as "design NNNN"), "earlier text", "earlier list"
-        and "as listed above";
+        and "as listed above", outside a quotation of someone's own words;
       - no sentence longer than sixty characters appears twice outside
         tables;
       - no "will" outside a quotation of someone's own words, such as an
