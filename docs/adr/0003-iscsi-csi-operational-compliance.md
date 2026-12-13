@@ -45,6 +45,9 @@
   - [Future_work_the_decision_to_format_a_disk](#future-work-the-decision-to-format-a-disk)
   - [Future_work_the_NFS_build](#future-work-the-nfs-build)
   - [Future_work_features_the_plugin_does_not_offer](#future-work-features-the-plugin-does-not-offer)
+  - [Future_work_a_timeout_for_csi-snapshotter](#future-work-a-timeout-for-csi-snapshotter)
+  - [Future_work_a_repeated_volume_from_a_snapshot_not_named_by_the_plugin](#future-work-a-repeated-volume-from-a-snapshot-not-named-by-the-plugin)
+  - [Future_work_calls_sent_before_the_snapshot_list_shows_a_snapshot](#future-work-calls-sent-before-the-snapshot-list-shows-a-snapshot)
 - [Advice](#advice)
 - [Appendix](#appendix)
   - [Code_segments](#code-segments)
@@ -93,11 +96,11 @@
 [Metadata](#metadata)
 
 Date: decision taken 2026-11-24 ([question 4](#4-td_plugin_option_repair_each_call_in_place)); written down 2026-11-24 to
-2026-12-13
+2026-12-14
 Driver: Andrei Perepiolkin
 Approver: andrei.perepiolkin
 Code: commit `03fc012`, called "the current code" below; line numbers refer to it. The commits after `03fc012` change no code, only documents and the ADR tools
-Implementation: the [What changes](#what-changes) section, in eight stages. It was drafted on 2026-11-29, and corrected the same day after a review of whether it is ready to be implemented, on 2026-11-30 after a second to an eighth such review, on 2026-12-04 after a ninth, on 2026-12-09 after a tenth, on 2026-12-11 for questions 116 and 117, on 2026-12-12 for questions 118 to 134, and on 2026-12-13 after a fourteenth review and for questions 135, 136 and 145. The diffs of 41 items, under Code segments, were drafted on 2026-11-29 and 2026-11-30 against `03fc012`. Seven of their lines were changed on 2026-12-11 for question 116; on 2026-12-12 the diffs of six items were changed and that of stage 7 was added; on 2026-12-13 a hunk of the delete-volume diff got the line of context that `git apply` needs, and comments of three diffs were corrected. The sixth review built them merged. The fourteenth built each alone: 29 build alone, the node lookup's once `go.sum` is supplied as its note says, and the other 12 in the groups that their notes name
+Implementation: the [What changes](#what-changes) section, in eight stages. It was drafted on 2026-11-29, and corrected the same day after a review of whether it is ready to be implemented, on 2026-11-30 after a second to an eighth such review, on 2026-12-04 after a ninth, on 2026-12-09 after a tenth, on 2026-12-11 for questions 116 and 117, on 2026-12-12 for questions 118 to 134, on 2026-12-13 after a fourteenth review and for questions 135 to 148, and on 2026-12-14 after a fifteenth. The diffs of 41 items, under Code segments, were drafted on 2026-11-29 and 2026-11-30 against `03fc012`. Seven of their lines were changed on 2026-12-11 for question 116; on 2026-12-12 the diffs of six items were changed and that of stage 7 was added; on 2026-12-13 a hunk of the delete-volume diff got the line of context that `git apply` needs, and comments of three diffs were corrected. The sixth review built them merged. The fourteenth built each alone: 29 build alone, the node lookup's once `go.sum` is supplied as its note says, and the other 12 in the groups that their notes name
 Formerly: [`docs/design/0003-controller-crash-fixes-design.md`](../design/0003-controller-crash-fixes-design.md), reworked into this document on 2026-11-24
 
 ## Status
@@ -737,8 +740,8 @@ later. Three of the eight came after the costs were counted, and add no work. At
 1,250 lines, 3 days and 4 cycles. That figure is without the node check of
 [question 54](#54-td_plugin_ctrl_publish_looks_node_up_among_cluster_nodes) and without the new names and IDs of questions 43 to 57,
 which the Decision took in afterwards. A rough count of the items of
-[What changes](#what-changes) puts the work as decided at about 3,400
-lines, 9 and a half days and 5 cycles. Stage 3, the names and IDs, adds about 550
+[What changes](#what-changes) puts the work as decided at about 3,600
+lines, 10 days and 5 cycles. Stage 3, the names and IDs, adds about 550
 lines, a day and a half and a cycle of its own. The node check adds about
 150 lines and half a day. The answers of questions 59 to 67 and 78 add
 about 300 lines and a day: the grow, the real source of a listed volume,
@@ -747,7 +750,7 @@ repeated stage or publish. The answers of questions 113 to 115 add about
 150 lines and half a day: the IDs of the snapshots that the plugin did not
 name, the wait context and its flag, and the node's check of the access
 mode. The answers of questions 118 to 133 add about 900 lines and two and a
-half days: the IDs of question 122 and the second search of question 118, the
+half days: the ID checks of question 122, the
 delete of a source snapshot named like a volume, the cleanup of a failed
 bind, the unmount attempts and the processes that hold a mount, the
 process groups and the node's runner, the check of a file system's type
@@ -756,7 +759,12 @@ messages of question 130. Question 128 moves the unit tests of every item
 into a stage of their own, and adds the change that lets the node's tests
 run. The answers of questions 135 and 136 add about 100 lines and half a
 day: the tries of a snapshot's search and of the read of a new snapshot,
-and the logins in rounds.
+and the logins in rounds. The answers of questions 139 to 148 add about
+200 lines and half a day: the list's check of a snapshot's name and its
+volume's, the mount with the type that the disk holds, the anchored
+search, the check of a mount's owner before each unmount, and the type
+chosen for several and its key in the volume context. Question 142 takes
+the read of the whole pool out.
 
 #### aopt_plugin_iscsi_repair_each_call_in_place
 
@@ -910,15 +918,15 @@ did not name answers AlreadyExists. A later record corrects it
 ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)).**
 **ControllerPublishVolume looks its node up among the cluster's Node objects,
 and answers NotFound when there is none
-([question 54](#54-td_plugin_ctrl_publish_looks_node_up_among_cluster_nodes)).** **Eight answers depart
+([question 54](#54-td_plugin_ctrl_publish_looks_node_up_among_cluster_nodes)).** **Nine answers depart
 from a MUST of CSI v1.9.0 on purpose, and two from a SHOULD.
 [What "compliant" means](#what-compliant-means) lists them.** **ValidateVolumeCapabilities uses the default volume
 capability where a request gives none, and the access mode SINGLE_NODE_WRITER
 where a capability gives none
 (questions [31](#31-td_plugin_ctrl_validate_volume_capabilities_missing_capability_takes_default) and [89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type)).** **A repeated NodeStageVolume or
-NodePublishVolume that differs from what is mounted only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, and anything but read-only for a publish,
-answers OK ([question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)).** **A call on a volume that an earlier release named
-`vp_`, `vb_` or `vs_`, or with a snapshot ID that an earlier release gave,
+NodePublishVolume that differs from what is mounted only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, the file system type that the capability of a stage names, and anything but read-only for a publish,
+answers OK ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds), [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)).** **A call on a volume that an earlier release named
+`vp_`, `vb_` or `vs_`
 answers as for one that does not exist, so a delete of it answers OK and
 leaves the object on the appliance (questions [52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id) and [116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). A snapshot
 named `sp_`, `sb_` or `ss_` is listed under its name, and a call with that
@@ -932,12 +940,18 @@ CreateVolume grows a volume of its source that is smaller than required,
 where a request for another size should answer AlreadyExists
 ([question 99](#99-td_plugin_ctrl_repeated_create_grows_volume_left_at_source_size)).** **A volume made from a source and asked to be larger,
 whose mount flags hold `ro`, shows its pod the size of its source, since
-the stage grows no read-only mount ([question 104](#104-td_plugin_node_read_only_mount_not_grown)).** **The node answers Internal
-to NodeStageVolume, NodeUnstageVolume, NodePublishVolume and
-NodeUnpublishVolume on a volume that does not exist, where the
-specification asks for NotFound, since it sends the appliance no request
-and cannot tell a missing volume from a target it cannot reach
-([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).** **A volume of a
+the stage grows no read-only mount ([question 104](#104-td_plugin_node_read_only_mount_not_grown)).** **On a volume that does not exist, the node answers Internal to
+NodeStageVolume, and FailedPrecondition to NodePublishVolume, since its
+staging path is no mount, where the specification asks for NotFound. The
+node sends the appliance no request, and cannot tell a missing volume from
+a target it cannot reach. NodeUnstageVolume and NodeUnpublishVolume answer
+OK when nothing of the volume is at their path, as the specification asks
+([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).** **A CreateVolume
+of the iSCSI build whose capabilities name several file system types makes
+one volume: of ext4 when a capability names ext4 or names no type, and
+otherwise of the first type in the request that the build supports. It
+passes over a type that the build does not support, where the
+specification asks for an error ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)).** **A volume of a
 single-node mode is published to every pod of its node that shares its claim
 ([question 85](#85-td_plugin_node_single_node_volume_published_to_every_pod_of_its_node)), and DeleteVolume refuses a volume that has snapshots, where the
 specification asks a plugin to treat volumes as independent of their
@@ -997,10 +1011,8 @@ ran on, since the unstage leaves its session there ([question 107](#107-td_plugi
 `sh_`, the sanitized name, a `_` and the base32 of the name (questions
 [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)).** **A name too long for those forms takes the hash form: `sx_` for a snapshot
 and `vx_` for a volume, where the current code writes `ss_` and `vs_`
-([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)).** **Every snapshot's ID is its name on JovianDSS, with no name of its volume,
-whoever named it, and `sx_` and the SHA-256 of the name when the name has
-more than 128 bytes (questions [49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)).** **The plugin no longer reads the names in the forms
-`vp_`, `vb_`, `vs_`, `sp_`, `sb_` and `ss_` as names of its own, nor the
+([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)).** **A snapshot ID is the literal snapshot name on JovianDSS. The source volume ID is the literal volume name. An existing object whose name exceeds 128 bytes on JovianDSS has no ID until an operator renames it there ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)).** **The plugin no longer reads the names in the forms
+`vp_`, `vb_`, `vs_`, `sp_`, `sb_` and `ss_` as names of its own. It no longer decodes the
 snapshot IDs of an earlier release
 (questions [51](#51-td_plugin_driver_todays_name_forms_no_longer_read) and [116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)).** **ListSnapshots lists a snapshot in one of
 those forms under its name, as any other snapshot of the pool
@@ -1046,15 +1058,21 @@ a repeat of it answers AlreadyExists ([risk 25](#risks), priority 3).
 From [question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record), a volume can be made from a snapshot that the plugin
 did not name, and a repeat of that CreateVolume answers AlreadyExists
 ([risk 26](#risks), priority 3).
+From questions [137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later) and [138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later), a command of the node that waits in
+the kernel outlives its call and keeps the lock of its volume, and the
+children of a command that the node kills stay zombies (risks 35 and 36,
+priority 3). From [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted), a call on a snapshot sent before the
+pool's list shows it can get a wrong answer ([risk 34](#risks), priority 3).
 Nothing guards against them
 until then. They are tracked in kub-testing as T14, T15, T19, T20, T21,
-T24, T25, T26 and T27. A third price comes from questions
+T24, T25, T26, T27, T29, T32 and T33. A third price comes from questions
 [51](#51-td_plugin_driver_todays_name_forms_no_longer_read), [52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id), [53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name).
-The plugin stops serving the volumes that an earlier release named in
-today's forms, and the snapshot IDs that it gave; a snapshot that it named
-is still served under its name. A delete of such a volume, or with such an
-ID, answers OK and leaves the object on the appliance, so the answer is a
-success for a state that does not exist (priority 1). Where two volumes
+Deleting a volume whose name uses an earlier release's format returns OK and leaves
+that volume on the appliance (priority 1). Existing snapshots stay addressable
+by their names on JovianDSS. A snapshot ID that an earlier release gave a
+claim's snapshot holds `=`, so it names no snapshot, and its delete answers
+OK and leaves the snapshot. One without it can name a different snapshot
+whose whole name it is ([question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name)). Where two volumes
 have snapshots of one name, as a Proxmox cluster on the pool or another
 tool makes them, a call can act on the wrong one of the two (priority 1). The new names also
 change paths that work today (priority 7). The user chose them so that the
@@ -1167,13 +1185,14 @@ The decided questions shape the delivery:
 - [question 50](#50-td_plugin_driver_se_shv_sj_name_clones_made_to_attach_snapshot): the forms `se_`, `shv_` and `sj_` name the clones made to attach a
   snapshot. The plugin makes none.
 - [question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read): today's format is deprecated. The plugin no longer reads the forms
-  `vp_`, `vb_`, `sp_` and `sb_`, nor a snapshot ID of an earlier release.
+  `vp_`, `vb_`, `sp_` and `sb_`, and no longer decodes a snapshot ID from an earlier release.
   Question 116 later adds `vs_` and `ss_` to them.
 - [question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id): an ID of an earlier release with a prefix the plugin no longer reads is
   answered as any ID the plugin cannot have made. The plugin keeps no
-  backward compatibility with today's format.
+  backward compatibility with today's format. For a saved snapshot handle, [question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name) specifies the exact-name lookup.
 - [question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check): no call handles two snapshots of one name. The plugin keeps each
-  name single in the pool by the check of question 28.
+  name single in the pool by the check of question 28. Questions 118, 143
+  and 145 later say what a call does when two snapshots share a name.
 - [question 54](#54-td_plugin_ctrl_publish_looks_node_up_among_cluster_nodes): ControllerPublishVolume looks its node up among the cluster's Node
   objects, and answers NotFound when there is none.
 - [question 55](#55-td_plugin_driver_snapshot_name_at_most_113_characters_else_hash_form): the name that CreateSnapshot gives a snapshot has at most 113 characters. A
@@ -1187,7 +1206,7 @@ The decided questions shape the delivery:
 - [question 58](#58-td_plugin_example_configurations_set_idletimeout_120s): the shipped example configurations set `idletimeout` to 120 s.
 - [question 59](#59-td_plugin_ctrl_list_volumes_reports_real_source): ListVolumes reports the real source of a volume: its snapshot, or the volume it
   was cloned from.
-- [question 60](#60-td_plugin_node_every_command_stops_with_its_call): the node stops every command with its call.
+- [question 60](#60-td_plugin_node_every_command_stops_with_its_call): the node stops every command with its call. Question 137 later names a command that waits in the kernel, which the node cannot stop, as an unsolved issue left for later.
 - [question 61](#61-td_plugin_node_unstage_finds_target_by_hash_of_volume_id): NodeUnstageVolume finds its target by the hash of the volume ID. Question 132 later matches the target's whole name: the node's prefix, `:` and that hash.
 - [question 62](#62-td_plugin_driver_delete_snapshot_deletes_attach_clones_only): DeleteSnapshot deletes the attach clones `se_`, `shv_` and `sj_` with their
   snapshot. Any other clone keeps the snapshot, and the call answers FailedPrecondition.
@@ -1211,7 +1230,7 @@ The decided questions shape the delivery:
 - [question 75](#75-td_plugin_ctrl_publish_to_second_node_left_for_later): a publish to a second node is left for later, with the later record on target access (kub-testing T21).
 - [question 76](#76-td_plugin_driver_volume_resize_method_added): the driver gains a method that sets a volume's size, and CreateVolume grows a volume made from a source with it.
 - [question 77](#77-td_plugin_node_stage_discovery_dropped): NodeStageVolume runs no discovery. What changes lists the commands that a stage and an unstage run.
-- [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists): a repeated NodeStageVolume or NodePublishVolume that differs from what is mounted answers AlreadyExists, unless it differs only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, and anything but read-only for a publish.
+- [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists): a repeated NodeStageVolume or NodePublishVolume that differs from what is mounted answers AlreadyExists, unless it differs only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, and anything but read-only for a publish. Question 141 later takes the file system type of a stage out of the comparison.
 - [question 79](#79-td_plugin_driver_plain_name_takes_proxmox_plugin_test): a name is plain by the Proxmox plugin's test, which takes the letters of any script. Question 80 later sets this aside.
 - [question 80](#80-td_plugin_driver_plain_name_ascii_only): a name is plain when it holds only ASCII letters and digits, `_` and `-`, and is sanitized as in the Proxmox plugin.
 - [question 81](#81-td_plugin_node_stage_grows_file_system_to_device): NodeStageVolume grows a file system that is smaller than its device, so that a volume made from a source shows its size.
@@ -1239,7 +1258,7 @@ The decided questions shape the delivery:
 - [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device): a mount at the staging path with no block device behind it is the volume's stale mount; NodeStageVolume unmounts it and stages again, from stage 5 on for `xfs` and for a session that came back. A mount of another device that exists answers AlreadyExists, and so does a mount of major 0, as of btrfs, that is not the volume's.
 - [question 104](#104-td_plugin_node_read_only_mount_not_grown): the stage grows no read-only mount, by the access mode or by the mount flag `ro`; a volume larger than its source whose mount flags hold `ro` is made, and its pod sees the size of its source.
 - [question 105](#105-td_plugin_volume_size_rounded_to_configured_block_size): the iSCSI build gains the setting `blocksize`, 64 KiB by default, sends it with every volume create, and rounds a volume's size up to whole blocks of it, or, when a volume made from a source grows, of the source's own block.
-- [question 106](#106-td_plugin_node_xfs_mounted_with_nouuid): the node mounts an XFS file system with `nouuid`, so that a volume made from a volume or from a snapshot stages beside its source, and a stale mount's volume stages again.
+- [question 106](#106-td_plugin_node_xfs_mounted_with_nouuid): the node mounts an XFS file system with `nouuid`, so that a volume made from a volume or from a snapshot stages beside its source, and a stale mount's volume stages again. Question 141 later gives the option by the type that the disk holds.
 - [question 107](#107-td_plugin_node_stage_with_session_left_fails_until_stage_5): stage 1 keeps counting a login refused for a session that exists as a failure. Until stage 5 logs out at unstage, a pod that starts again on its node is not staged there; the gap is accepted, since every stage is tested once it is applied.
 - [question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5): the node waits for the disk, and checks that it reads before the format, from stage 5 on; until then the window of a format stays on the lab. Question 113 later answers DeadlineExceeded or Canceled to a read that does not end in time.
 - [question 109](#109-td_plugin_no_release_during_or_right_after_implementation): no release goes to users while the stages are implemented, nor right after; the gaps between the stages stay on the lab.
@@ -1248,29 +1267,40 @@ The decided questions shape the delivery:
 - [question 112](#112-td_plugin_node_publish_damaged_staging_mount_check_later): the publish's check of a staging mount that is corrupted, or turned read-only by itself, is left for later (kub-testing T26), with risk 25.
 - [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag): one wait context, the call's or one of 60 seconds, bounds the wait for the device and the read of its first 4 KiB; the read also stops being waited for after the node's flag `--diskreadtimeout`, 60 seconds by default.
 - [question 114](#114-td_plugin_node_capability_without_access_mode_answers_invalid_argument): NodeStageVolume and NodePublishVolume answer InvalidArgument to a capability without an access mode, before the check of support.
-- [question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool): ListSnapshots lists every snapshot of the pool on a volume of the build's kind; one that the plugin did not name has the ID `<volume>@<snapshot>`, or `sx_` and a hash. Question 118 later gives every snapshot its name as its ID.
+- [question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool): ListSnapshots lists every snapshot of the pool on a volume of the build's kind; one that the plugin did not name has the ID `<volume>@<snapshot>`, or `sx_` and a hash. Question 118 later gives every snapshot its name as its ID. Questions 140 and 142 later limit the list to addressable entries.
 - [question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx): the hash form of a name is written `vx_` for a volume and `sx_` for a snapshot, wherever the plugin wrote `vs_` and `ss_`. The plugin no longer reads those two.
 - [question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record): a repeated CreateVolume from a snapshot that the plugin did not name answers AlreadyExists. This document does not correct it, and a later record does (kub-testing T27), with risk 26.
-- [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name): every snapshot's ID is its name on JovianDSS, or `sx_` and the SHA-256 of a name of more than 128 bytes. A call searches the pool for the ID as a name, and reads the whole pool in one reply only for a hash that no snapshot has as its name. Two snapshots of one name share an ID. Question 135 later sends a search of ListSnapshots or CreateVolume that finds nothing 7 times, 1 s apart, and question 145 keeps those tries for CreateVolume alone.
+- [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name): every snapshot's ID is its name on JovianDSS, or `sx_` and the SHA-256 of a name of more than 128 bytes. A call searches the pool for the ID as a name, and reads the whole pool in one reply only for a hash that no snapshot has as its name. Question 142 later removes aliases for long names and the whole-pool fallback. Two snapshots of one name share an ID. Question 135 later sends a search of ListSnapshots or CreateVolume that finds nothing 7 times, 1 s apart, and question 145 keeps those tries for CreateVolume alone.
 - [question 119](#119-td_docs_question_117_names_kept_and_their_scope_stated): question 117 and its finding keep their names. Their "snapshot that the plugin did not name" means one whose names are not in the plugin's form of now: one made by a person or another tool, one of an earlier release, and a clone's intermediate snapshot. A decided question is not changed.
 - [question 120](#120-td_plugin_driver_paged_snapshot_list_skip_breaks_no_csi_rule): the snapshot that the paged read of ListSnapshots can skip breaks no rule of CSI v1.9.0, as question 71 reads the specification. The document keeps four faults against CSI v1.9.0.
 - [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume): DeleteVolume of a volume made from a snapshot in a volume's form, `v`, lower-case letters or none, and `_`, deletes that snapshot too, whoever made it. When other volumes were made from it, the snapshot stays, the call answers FailedPrecondition, and its retry answers OK. An origin is read whole.
 - [question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules): a snapshot ID with a character that JovianDSS does not take in a snapshot's name, and a source volume ID of ListSnapshots with one that it does not take in a volume's name, are IDs the plugin cannot have made, answered with no request. The functions that give a name its ID and read an ID are in `pkg/common/ids.go`.
 - [question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path): when the bind of a NodePublishVolume fails, and the target path was no mount before the call, the call unmounts what it left there and removes the path, whoever made it, with a time of its own. A retry starts from nothing.
-- [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out): NodeUnstageVolume unmounts the staging path in attempts a second apart, `--unmountattempts` of them, 16 by default, and logs the processes that hold the mount after each that fails. When all fail, the iSCSI build logs out all the same and answers Internal.
-- [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs): the iSCSI build supports the file system types ext3, ext4 and xfs, and a capability that names none, as ext4. Every call that checks a capability refuses another type, and NodeStageVolume refuses a disk that holds one, before its mount. Other types are left to kub-testing T28.
+- [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out): NodeUnstageVolume unmounts the staging path in attempts a second apart, `--unmountattempts` of them, 16 by default, and logs the processes that hold the mount after each that fails. When all fail, the iSCSI build logs out all the same and answers Internal. Question 147 later limits the attempts and the logout to a mount verified as the requested volume.
+- [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs): the iSCSI build supports the file system types ext3, ext4 and xfs, and a capability that names none, as ext4. Every call that checks a capability refuses another type, and NodeStageVolume refuses a disk that holds one, before its mount. Other types are left to kub-testing T28. Question 148 later has CreateVolume pass over such a type when another capability of its request names a supported one.
 - [question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named): the NFS build's DeleteSnapshot deletes only a snapshot whose name is in a form that the plugin gives a snapshot, and answers FailedPrecondition to any other, until the record on the NFS build. The iSCSI build deletes it.
 - [question 127](#127-td_plugin_five_untested_answers_get_unit_tests_and_three_a_lab_step): each of five answers that nothing tested gets a unit test in stage 7, and the three that the lab can bring about, the deletes of snapshots made by hand and of a clone's intermediate snapshot, get Testing step 34 too.
 - [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8): the unit tests of every item are written in a stage 7 of their own, which first changes two lines of `pkg/node/targetapi.go` and the targets of the `Makefile` so that the node's tests run; the documents become stage 8.
-- [question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group): every command of the node starts in a process group of its own, and a call whose time runs out kills the group, so that a child such as `fsck`'s checker stops with its command. The mount library gets a runner of the node's own.
-- [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared): the four calls the plugin does not offer answer Unimplemented with a message that names the call and its capability; a content source of neither type answers InvalidArgument; the node's Internal for a missing volume is the eighth departure.
+- [question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group): every command of the node starts in a process group of its own, and a call whose time runs out kills the group, so that a child such as `fsck`'s checker stops with its command. The mount library gets a runner of the node's own. Question 138 later names the zombies that the children of a killed command become as an unsolved issue left for later.
+- [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared): the four calls the plugin does not offer answer Unimplemented with a message that names the call and its capability; a content source of neither type answers InvalidArgument; the node's Internal for a missing volume is the eighth departure. Question 148 later adds a ninth.
 - [question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only): a reader-only stage of a disk that holds no file system formats it with the node's own `mkfs`, and then mounts it read-only, so a new empty volume stages whatever its mode, and is formatted once.
 - [question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash): NodeUnstageVolume logs out of the one target whose whole name is the node's prefix, from the new flag `--iqnprefix`, `:` and the hash of the volume ID; the stage refuses a target of another name.
 - [question 133](#133-td_plugin_never_promotes_clone_outside_promote_named_in_risks): the plugin never promotes a clone, and its unused request of a promote goes; a promote made by someone else is named under risk 14, and the calls keep their answers.
 - [question 134](#134-td_docs_review_wording_worked_in_outside_decided_questions): the corrections of wording of the twelfth review are worked in outside the decided questions, which stay as decided.
 - [question 135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart): ListSnapshots with a snapshot ID and CreateVolume from a snapshot search again, 7 tries in all, 1 s apart, before they answer that the snapshot does not exist. DeleteSnapshot searches once: a search that finds nothing means that the snapshot is deleted. CreateSnapshot reads its new snapshot at its own path, with the tries. Question 145 later lets ListSnapshots search once as well.
-- [question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds): from stage 5, NodeStageVolume makes the node record of every address first, each with one login attempt, and tries the logins in 7 rounds at most, 1 s apart. When none succeeds, it answers Internal, naming each address.
+- [question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds): from stage 5, NodeStageVolume makes the node record of every address first, in which the first login to an address that does not answer gives up after one `login_timeout`, 15 s by default, and tries the logins in 7 rounds at most, 1 s apart. When none succeeds, it answers Internal, naming each address.
+- [question 137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later): a command that waits in the kernel cannot be stopped. Its call answers past its deadline and keeps the lock of the volume, and a retry answers Aborted. This document leaves it unsolved, for later (kub-testing T32).
+- [question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later): the children of a command that the node kills stay zombies until the node pod restarts. This document leaves them unsolved, for later (kub-testing T33).
+- [question 139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume): when a volume made from a snapshot fails to grow, CreateVolume deletes it as any volume is deleted. A source snapshot whose name is in a volume's form is taken for an intermediate snapshot, and goes with it.
+- [question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space): ListSnapshots leaves out a snapshot whose name ends in a space, which only a person or another tool makes on JovianDSS. The answers of the other calls for one are declared under risk 14.
+- [question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds): NodeStageVolume mounts a disk that holds ext3, ext4 or xfs with the type that it holds, whatever type the capability names, and mounts every xfs disk with `nouuid`. The capability's type says only how an empty disk is formatted. A repeated stage no longer compares the type. Question 148 later has the volume context name the type of that format for a volume whose request named several.
+- [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name): existing snapshots and source volumes use their exact appliance names as IDs. When either name exceeds 128 bytes, the operator renames the object outside CSI before using it. A hash-form ID gets the same name lookup as any other ID.
+- [question 143](#143-td_plugin_ctrl_repeated_delete_snapshot_of_shared_id_deletes_next_one_declared): a DeleteSnapshot of an ID that two snapshots share deletes one of them, and a repeat of the call deletes the second too. DeleteSnapshot does not refuse such an ID. Only snapshots that the plugin did not make share one, and the repeat is declared under risk 14.
+- [question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept): the search for a snapshot is sent as `^name$`, with each `.` of the name escaped, once the recordings show that JovianDSS takes it. Until then the name is sent as it is. In either case the plugin acts only on an entry whose name is exactly the name asked for.
 - [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted): ListSnapshots with a snapshot ID searches once, and a search that finds nothing answers an empty list. A call on a snapshot sent before the pool's list shows it can get three wrong answers: a DeleteSnapshot that answers OK while the snapshot stays, an empty list, and a second snapshot of a name that another volume has. They are accepted as a risk. A separate record addresses one that testing shows, and a test of its own looks for the third.
+- [question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name): a saved snapshot handle addresses the snapshot whose physical name equals the entire handle, including after upgrade.
+- [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount): before each unmount, the iSCSI unstage checks that the visible mount belongs to the requested volume, and leaves the mounts of other volumes at the staging path. When the mount on top is another volume's, or its owner cannot be told, it answers an error and unmounts nothing.
+- [question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported): a CreateVolume whose capabilities name several file system types is not refused for that. The volume is ext4 when a capability names ext4 or none, and otherwise takes the first type of the request that the build supports. A type that the build does not support refuses the request only when no capability names a supported one. The volume context carries the choice to the node, which formats an empty disk with it. This is the ninth departure from a MUST.
 
 ## What changes
 [What_changes](#what-changes)
@@ -1470,8 +1500,9 @@ One commit, placed here so that its diffs meet the code they were made against.
 Apply the 16 diffs of [Dead code](#dead-code) in one commit. They take out
 174 lines in eight files, and every item marked *a leftover*. Leave the items
 marked *used by the repair* and *for later work*. The diffs are made against
-`03fc012`, and were built only merged with the diffs of the items
-(`review/2026-11-30-adr-0003-readiness-review-6.md`), so build both builds, run `go vet` and
+`03fc012`. They were built merged with the diffs of the items
+(`review/2026-11-30-adr-0003-readiness-review-6.md`), and together without
+them (`review/2026-12-13-adr-0003-readiness-review-14.md`), so build both builds, run `go vet` and
 `gofmt`, and run the unit tests before the commit. Why here: stage 1 leaves
 the lines of the diffs alone, and the later stages do not. What must hold:
 both builds compile, the unit tests pass, and no call answers differently.
@@ -1481,7 +1512,7 @@ It closes no finding of its own.
 ### Stage 3: names and IDs
 [Stage_3_names_and_IDs](#stage-3-names-and-ids)
 
-The new format of names, the snapshot ID that is a name, the search of the pool for a snapshot and the name check that uses it, the one order in which an ID is read, the name of a clone's intermediate snapshot, and the limit of the pool's name. These commits stay together: a release holds all of them or none.
+The new format of names, the snapshot ID that is a name, the search of the pool for a snapshot and the name check that uses it, the one order in which an ID is read, the name of a clone's intermediate snapshot, and the limit of the pool's name. These commits stay together: a release holds all of them or none. The commit of the snapshot ID adds `pkg/common/ids.go` with the segment "A snapshot from its ID", whose `ReadSnapshotID`, `ReadSourceVolumeID` and `SnapshotListed` the lists use. The commit of the order in which an ID is read adds the rest of that file, and sends every call through it.
 
 #### impl_plugin_driver_names_in_the_proxmox_format
 
@@ -1551,7 +1582,7 @@ Its findings break no rule. Its diff is under [Code segments](#code-segments).
 
 #### impl_plugin_driver_snapshot_id_is_its_name
 
-**Make a snapshot's ID its name on JovianDSS, and list every snapshot**
+**List addressable snapshots under their names on JovianDSS**
 ([bug_plugin_driver_snapshot_csi_id_can_exceed_128_bytes](#bug_plugin_driver_snapshot_csi_id_can_exceed_128_bytes),
 [crash_plugin_driver_snapshot_name_empty](#crash_plugin_driver_snapshot_name_empty),
 [bug_plugin_driver_snapshot_lists_leave_out_snapshots_not_named_by_plugin](#bug_plugin_driver_snapshot_lists_leave_out_snapshots_not_named_by_plugin); [question 49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name), [question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool), [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)).
@@ -1580,36 +1611,15 @@ plugin. So a repeated CreateVolume from a snapshot that the plugin did not
 name answers AlreadyExists. This document does not correct that, and a
 later record does ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record), kub-testing T27, [risk 26](#risks)).
 
-List every snapshot of the pool whose volume is of the build's kind,
-whatever its name and its volume's name ([question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)). Take
-`ownSnapshotName` and `ownSnapshotNames` (`pkg/driver/lists.go:46-64`) out
-of the filters of `ListAllSnapshots` and `ListVolumeSnapshots`
-(`pkg/driver/iscsi_driver.go:373`, `:399`; `pkg/driver/nfs_driver.go:453`,
-`:480`), and keep the check of the volume's kind. Those four filters are
-the only callers of the two functions, so remove the two in this commit, as
-leftovers ([question 29](#29-td_plugin_leftover_unused_code_removed)). Give the driver one
-constructor of a snapshot's descriptor from names that the plugin need not
-read, `NewSnapshotDescOfNames(volume, name)`, with a descriptor of its
-volume that holds the volume's name alone. Its `CSIID` is `SnapshotID` of
-the segment [A snapshot from its ID](#code-segments), which gives every snapshot its name,
-whoever named the snapshot and its volume, and `sx_` and the SHA-256 of
-the name when the name has more than 128 bytes ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). That ID has the
-prefix of a snapshot's own hash form, and no rule tells the two apart: a
-call acts on the snapshot whose ID it is ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). Build the entries
-of ListSnapshots (`pkg/controller/listers.go:59`, `:89`, `:126`, `:150`)
-through that constructor, and give each the source volume ID that
-`SourceVolumeID` gives: the volume's name, or `vx_` and its SHA-256 for a
-name of more than 128 bytes. A volume named in the hash form has its name
-as that ID, as in every other call. `ListVolumeSnapshots` keeps
-its signature and takes such a descriptor of its volume.
+List the snapshots on volumes of the build's kind, including those named by another tool. Replace `ownSnapshotName` and `ownSnapshotNames` in the filters for `ListAllSnapshots` and `ListVolumeSnapshots` with `SnapshotListed(volume, name)` from [Code segments](#code-segments). Remove the old helpers when their four callers have been changed. Keep the existing volume-kind filter. Apply the same name checks to listings with either or both ID filters.
 
-What must hold: every snapshot ID the plugin answers is the snapshot's
-name, or `sx_` and the hash of a name of more than 128 bytes, in
-CreateSnapshot and in ListSnapshots alike; ListSnapshots lists every snapshot of the pool on a
-volume of the build's kind, each under one ID of at most 128 bytes that
-the other calls read; no accessor of a descriptor panics ([Testing](#testing) steps 2, 4, 20 and 25).
+A snapshot entry needs two CSI IDs. Use the appliance snapshot name as `snapshot_id` and the appliance volume name as `source_volume_id`. Skip an entry when either name exceeds 128 bytes ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)), or when the snapshot name ends in a space ([question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space)). Log the volume, snapshot and reason. Apply the filter while building the page and continue past skipped entries, so a later eligible snapshot is still returned.
 
-[rule_csi_every_call_answers_with_a_status](#rule_csi_every_call_answers_with_a_status), [rule_csi_ids_within_size_limit](#rule_csi_ids_within_size_limit), [rule_csi_list_snapshots_returns_every_snapshot](#rule_csi_list_snapshots_returns_every_snapshot) and [rule_csi_missing_or_unsupported_field_answers_invalid_argument](#rule_csi_missing_or_unsupported_field_answers_invalid_argument) are the rules it meets. Its diff is under [Code segments](#code-segments).
+Construct `NewSnapshotDescOfNames(volume, name)` from the exact names after filtering. Its snapshot and volume descriptors return those names as their IDs. Use that constructor in both builds (`pkg/controller/listers.go:59`, `:89`, `:126`, `:150`). A volume whose actual name starts with `vx_` and a snapshot whose name starts with `sx_` follow the same rule.
+
+What must hold: CreateSnapshot returns the name it actually created. Each listed ID works as an exact-name filter. Tests cover 128 and 129 bytes independently for the snapshot and the parent volume, an interior space, a trailing space and a page with skipped entries before a valid one ([Testing](#testing) steps 2, 4, 20 and 25).
+
+[rule_csi_every_call_answers_with_a_status](#rule_csi_every_call_answers_with_a_status), [rule_csi_ids_within_size_limit](#rule_csi_ids_within_size_limit), [rule_csi_list_snapshots_returns_every_snapshot](#rule_csi_list_snapshots_returns_every_snapshot) and [rule_csi_missing_or_unsupported_field_answers_invalid_argument](#rule_csi_missing_or_unsupported_field_answers_invalid_argument) are the rules it meets. The listing limits for an overlength name ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)) and a snapshot name ending in a space qualify the third rule ([question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space), [What "compliant" means](#what-compliant-means)). Its diff is under [Code segments](#code-segments).
 
 #### impl_plugin_rest_pool_snapshots_searched_by_name
 
@@ -1640,22 +1650,27 @@ signatures. The function sends the
 search of [impl_plugin_rest_pool_snapshots_searched_by_name](#impl_plugin_rest_pool_snapshots_searched_by_name), and
 returns the first entry whose parent is of the build's own kind, a zvol in
 the iSCSI build, a NAS volume in the NFS build, and that the caller's test
-takes, with the name of its volume. The calls look for the snapshot whose
-ID, as `SnapshotID` gives it, is the ID asked for (`SnapshotByID`). They
-search for the ID itself, which is a snapshot's name. An ID `sx_` and 64
-hexadecimal digits in upper case that no snapshot has as its name goes on
-to a second, empty search. That one reads every snapshot of the pool in
-one reply, where a name of more than 128 bytes may give the hash
-([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). ListSnapshots with a source volume ID `vx_` and a hash
-lists the snapshots of the volume of that name. Only when the appliance
-has no volume of that name does it read every snapshot of the pool, to
-find a volume whose longer name gives the hash (`VolumeOfSourceID`). Call
+takes, with the name of its volume. The calls look for a snapshot with the exact ID as its physical name on a volume whose name fits the CSI ID limit (`SnapshotByID`). They
+search for the ID itself, which is a snapshot's name. JovianDSS reads the
+search as a pattern, matches it anywhere in a name and ignores case, so
+the reply also holds every name that only contains the one asked for.
+Before coding this item, read what the recordings of jdss-rest-api-spec
+say of a search anchored at both ends, `^name$`
+(`empirical/jdss1/v4/typespec/pools/+poolname+/snapshots/GET.tsp:126-130`). When they show that
+JovianDSS takes it, send the search of `SearchOfName` in place of the
+name, in `SnapshotByID` and in the name check of CreateSnapshot: `^`, the
+name with each `.` written `\.`, and `$`. The reply then holds only the
+snapshots of that name, whatever their case. When they do not show it,
+send the name as it is, and leave the anchor to kub-testing T31. In
+either case the plugin keeps only an entry whose name is the name asked
+for, byte for byte ([question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept)). The same search applies to a literal `sx_<hash>`. ListSnapshots with a source volume ID, including `vx_<hash>`, requests the snapshots of that exact volume ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). Call
 `SnapshotByID` from DeleteSnapshot, from ListSnapshots with a snapshot ID, and from
 CreateVolume with a snapshot as its source, before each acts. The pool's
 list shows a new snapshot only a moment after its create, so for
 CreateVolume a search that finds nothing is sent again,
-7 tries in all, with 1 s of sleep between two tries, within the time of the
-call; for a hash, the empty search follows the last try. DeleteSnapshot
+7 tries in all, with 1 s of sleep between two tries. A sleep ends with the
+time of the call, and a search already sent ends within `idletimeout`
+([risk 20](#risks)). DeleteSnapshot
 searches once, and takes a search that finds nothing as a snapshot already
 deleted ([question 135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart)). ListSnapshots
 searches once as well, and takes a search that finds nothing as no
@@ -1666,22 +1681,19 @@ list shows its snapshot gets that answer too, which [risk 34](#risks)
 accepts. In the NFS build, DeleteSnapshot of a snapshot that
 it finds, whose name is in none of the forms that the plugin gives a
 snapshot (`DeletableSnapshot`), answers FailedPrecondition, names the
-snapshot and deletes nothing ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)): the NFS driver deletes the
-clones of a snapshot by their names, until the record on the NFS build. A snapshot of the name asked for has that ID on
+snapshot and deletes nothing ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)): JovianDSS deletes the clones
+of a NAS snapshot, and their shares, in the first DELETE of the snapshot,
+which the NFS driver sends before it looks for clones (kub-testing D15),
+until the record on the NFS build. A snapshot of the name asked for has that ID on
 any volume of the build's kind, whoever named the volume. So CreateSnapshot,
 which looks for the name it would give, answers AlreadyExists when such a
-snapshot is on another volume. It sends that search alone: a name that it
-gives in the hash form hashes a CSI name of at most 128 bytes, and no
-longer name gives the same hash. Two snapshots of one name share an ID, and
-a call acts on the first that the search returns ([question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check)). What must hold: each of the three calls
+snapshot is on another volume. The name check sends one search. Two snapshots of one name share an ID, and
+a call acts on the first that the search returns ([question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check)). A
+DeleteSnapshot of such an ID that the CO sends again finds the next
+snapshot of that name, and deletes it too
+([question 143](#143-td_plugin_ctrl_repeated_delete_snapshot_of_shared_id_deletes_next_one_declared), [risk 14](#risks)). What must hold: each of the three calls
 sends one search when it finds the snapshot; when it does not,
-DeleteSnapshot and ListSnapshots send no more, and CreateVolume 7 searches 1 s apart; then,
-only for a hash, each sends one empty search; it
-addresses the snapshot under the volume the
-search gave ([Testing](#testing) steps 2, 22, 25 and 35). Its unit tests take, from
-replies that jdss-rest-api-spec recorded, a DeleteSnapshot of a snapshot
-made by hand, by its name, and of one whose name has more than 128 bytes,
-by `sx_` and its hash, which sends the second, empty search; and, in the
+DeleteSnapshot and ListSnapshots stop, and CreateVolume makes up to seven searches for that same name, 1 s apart. No call supplies an empty search to resolve an ID. Each call that finds a snapshot acts on the volume in the matching entry, and makes its descriptor from the names of that entry with `NewSnapshotDescOfNames`, as the lists do ([Testing](#testing) steps 2, 22, 25 and 35). Unit tests cover an exact hand-made name, a literal `sx_<hash>` that exists, a missing literal ID in a pool with an overlength snapshot name, and, in the
 NFS build, a DeleteSnapshot of a snapshot made by hand, which answers
 FailedPrecondition and deletes nothing ([question 127](#127-td_plugin_five_untested_answers_get_unit_tests_and_three_a_lab_step), Testing steps 25 and 34); a search of CreateVolume from a snapshot that finds
 the snapshot only at its third try; one that finds none, which sends 7
@@ -1711,8 +1723,9 @@ name and answers OK, which [risk 34](#risks) accepts ([question 145](#145-td_plu
 Once the snapshot is made, read it at its own path,
 `GET pools/<pool>/volumes/<volume>/snapshots/<name>`, as today (`:701`),
 and answer with it. While the path answers that the snapshot does not
-exist, read it again, 7 tries in all, with 1 s of sleep between two tries,
-within the time of the call ([question 135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart)). What must hold:
+exist, read it again, 7 tries in all, with 1 s of sleep between two tries.
+A sleep ends with the time of the call, and a read already sent ends
+within `idletimeout` ([risk 20](#risks), [question 135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart)). What must hold:
 [Testing](#testing) steps 22, 35 and 36. Its unit tests take a read that finds
 the new snapshot only at its third try.
 
@@ -1751,14 +1764,13 @@ checks:
    have made. A snapshot ID is one when it holds a character that
    JovianDSS does not take in a snapshot's name, any but ASCII letters and
    digits, `_`, `-`, `.`, `:` and a space, when it is `.` or `..`, or when
-   `SnapshotID` would give that name another ID, as it does to a name of
-   more than 128 bytes.
+   the ID exceeds 128 bytes.
    DeleteVolume, DeleteSnapshot and ControllerUnpublishVolume answer OK and
    log a Warn line that names the ID. ValidateVolumeCapabilities,
    ControllerPublishVolume and CreateVolume with such a source answer
    NotFound. ListSnapshots answers an empty list. CreateSnapshot answers
    InvalidArgument. ListSnapshots reads its source volume ID as the
-   name of any volume, or as `vx_` and a hash, since it lists the
+   exact name of the volume, including a literal `vx_<hash>`, since it lists the
    snapshots of volumes the plugin did not name. One with a character that
    JovianDSS does not take in a volume's name, any but ASCII letters and
    digits, `_` and `-`, or longer than 128 bytes, answers an empty list. A name that no volume has
@@ -1892,14 +1904,12 @@ that names the setting, and no start ends in the trace of a panic
 [impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool). Answer one
 entry when it exists. Answer an empty list when it does not, and when the
 request also names a source volume that is not the snapshot's own. Answer
-the error of a search that fails. Answer the entry with the IDs that
-ListSnapshots without a filter gives it, `SnapshotID` and
-`SourceVolumeID`, and compare the source volume of a request with the
-latter, whatever the name of the snapshot's volume ([question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)).
+an empty list for any entry that `SnapshotListed(volume, name)` filters out, including a snapshot on a volume with an overlength name. Propagate a failed search. Fill both IDs from the physical names in the matching entry and compare the requested source volume ID with that exact volume name ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)).
 A request with a snapshot ID reads no `starting_token`
 (`pkg/controller/controllerplugin.go:825-848`), so a token that is not
 valid answers OK there, where it answers Aborted without the ID. No CO sends
-both. What must hold: [Testing](#testing) step 2.
+both. A unit test asks for a snapshot whose name ends in a space by its ID,
+and gets an empty list. What must hold: [Testing](#testing) step 2.
 
 [rule_csi_every_call_answers_with_a_status](#rule_csi_every_call_answers_with_a_status) and [rule_csi_list_snapshots_by_missing_id_answers_empty](#rule_csi_list_snapshots_by_missing_id_answers_empty) are the rules it meets. Its diff is under [Code segments](#code-segments).
 
@@ -1920,7 +1930,7 @@ origin, `<origin volume>@<snapshot>`:
 - otherwise report no source.
 
 Report a source only when the plugin reads the name of the origin volume
-too. Build no descriptor from a read that failed. What must hold:
+too and the reported IDs fit in 128 bytes. Build no descriptor from a read that failed. What must hold:
 ListVolumes crashes on no volume. It reports a volume made from a snapshot
 with the ID of that snapshot, a clone with the ID of its source volume, and
 no volume as cloned from itself ([Testing](#testing) step 4).
@@ -1951,7 +1961,8 @@ specified". ValidateVolumeCapabilities keeps the default of questions
 [31](#31-td_plugin_ctrl_validate_volume_capabilities_missing_capability_takes_default) and [89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type).
 
 In CreateVolume (`:523-527`), answer InvalidArgument to a capability that is
-not supported, and name it. So does ControllerPublishVolume (`:874-910`),
+not supported, and name it; the iSCSI build judges the file system types
+of a request together, as given below. So does ControllerPublishVolume (`:874-910`),
 before it calls the driver ([bug_plugin_publish_and_stage_access_mode_not_checked](#bug_plugin_publish_and_stage_access_mode_not_checked)). In ValidateVolumeCapabilities (`:984-1035`),
 check each capability the same way. Confirm the capabilities of the request
 when all are supported. Otherwise confirm nothing, and name the first
@@ -1972,8 +1983,59 @@ volume. Remove the field `vCap`
 (`:984`), which the list of each build replaces. ControllerExpandVolume,
 ControllerModifyVolume and ControllerGetVolume, which the plugin does not
 offer, answer Unimplemented with a message that names the call and the
-capability it lacks (`:1042`, `:1047`, `:1052`; [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)). What must hold:
-[Testing](#testing) step 5.
+capability it lacks (`:1042`, `:1047`, `:1052`; [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).
+
+In the iSCSI build, CreateVolume judges the file system types of its mount
+capabilities together, and not one by one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). It checks the access type and the access mode of each
+capability first, as above. Then it chooses the type of the volume, in a
+new function `VolumeFsType` of `pkg/common/accessmodes.go`:
+
+1. read the type of each mount capability, in the order of the request,
+   and take a capability that names none as one of ext4, the default;
+2. when ext4 is among the types, choose ext4;
+3. otherwise choose the first type that is ext3 or xfs, and pass over a
+   type that the build does not support;
+4. when no type is ext3, ext4 or xfs, answer InvalidArgument, and name
+   the types of the request.
+
+So a request of xfs and of no type makes an ext4 volume, and so does one
+of xfs and ext4. One of xfs and ext3 makes an xfs volume, and one of ext3
+and xfs an ext3 volume. One of btrfs and xfs makes an xfs volume, and one
+of btrfs alone is refused. A request of one capability is judged as
+before.
+
+The node formats the disk, at its first stage, and a stage brings one
+capability. So CreateVolume tells the node the type that it chose. When
+the capabilities of the request do not all come to that type, it answers
+the type in the volume context, under the key `csi.joviandss.open-e.com/fstype`. Today the context is the
+map of the request's parameters itself (`:507`), which may be nil: copy
+the map, and set the key in the copy. When the capabilities all come to
+one type, answer no such key, and take a parameter of that name out of
+the copy, so that only the plugin's choice reaches the node under it.
+Kubernetes gives every capability of a request one type, so the volume
+context of its volumes stays what it is today, the parameters of their
+storage class. The plugin keeps no record of the list that made a volume.
+A repeated CreateVolume chooses from its own list, so the same request
+gets the same context. NodeStageVolume formats an empty disk with the
+type under the key ([impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)). A volume made from a source keeps the
+file system of its source, and the key serves only where its disk is
+empty.
+
+ValidateVolumeCapabilities and GetCapacity keep the check of each
+capability. A type that the build does not support gets no confirmation,
+and an available capacity of 0, next to a supported type too: the node
+refuses a stage with such a capability, so no volume has every capability
+of that list. Several supported types in one request are confirmed
+together, and get the pool's free space, since the stage mounts a disk
+with the type that it holds, whatever type its capability names
+([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). The NFS build chooses no type, and answers the parameters as
+its volume context. A volume made from a list of several types lacks a
+capability of its request, and [What "compliant" means](#what-compliant-means) declares that departure.
+
+What must hold: [Testing](#testing) step 5; the type chosen for each of
+the lists above, the key in the volume context where the types of a
+request differ, and no key where they agree, which the item's unit tests
+show.
 
 [rule_csi_every_call_answers_with_a_status](#rule_csi_every_call_answers_with_a_status), [rule_csi_error_status_message_describes_the_failure](#rule_csi_error_status_message_describes_the_failure), [rule_csi_missing_or_unsupported_field_answers_invalid_argument](#rule_csi_missing_or_unsupported_field_answers_invalid_argument) and [rule_csi_validate_confirms_only_supported_capabilities](#rule_csi_validate_confirms_only_supported_capabilities) are the rules it meets. Its diff is under [Code segments](#code-segments).
 
@@ -2019,7 +2081,11 @@ size:
   request requires more, grow the new volume to the required size,
   rounded to whole blocks of the source's own block size, as below ([question 66](#66-td_plugin_ctrl_clone_grown_to_requested_size_and_no_capacity_of_zero)), with the driver's new method `ResizeVolume`
   (below). When the grow fails, delete the volume this call made, and
-  answer the error ([question 74](#74-td_plugin_ctrl_volume_that_fails_to_grow_deleted_and_error_answered)). A unit test makes the grow fail, and
+  answer the error ([question 74](#74-td_plugin_ctrl_volume_that_fails_to_grow_deleted_and_error_answered)). The delete is the driver's DeleteVolume. So a
+  snapshot that the volume was made from goes with it when its name is in
+  a volume's form, as an intermediate snapshot does, and a retry of the
+  request then answers NotFound
+  (questions [121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume) and [139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume), [risk 28](#risks)). A unit test makes the grow fail, and
   checks both ([question 127](#127-td_plugin_five_untested_answers_get_unit_tests_and_three_a_lab_step)). When the request limits the size to
   less than the source holds, answer OutOfRange and make nothing;
 - in the iSCSI build, a volume made from a source that the request requires
@@ -2198,7 +2264,7 @@ cleanup leaves, and the message names the clones of what it left
 #### impl_plugin_driver_delete_volume_removes_its_intermediate_snapshot
 
 **Remove a clone's intermediate snapshot with the clone**
-([question 97](#97-td_plugin_driver_clone_intermediate_snapshot_deleted_with_clone); [question 91](#91-td_plugin_ctrl_intermediate_snapshot_without_clone_removed_no_alteration); [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume)). Today DeleteVolume of a clone deletes
+([question 97](#97-td_plugin_driver_clone_intermediate_snapshot_deleted_with_clone); [question 91](#91-td_plugin_ctrl_intermediate_snapshot_without_clone_removed_no_alteration); [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume); [question 139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume)). Today DeleteVolume of a clone deletes
 the clone, and leaves the snapshot it was made from on the source, with no
 clone, until DeleteVolume of the source removes it ([question 82](#82-td_plugin_ctrl_delete_volume_cleans_intermediate_snapshots_first)). The
 Proxmox plugin deletes that snapshot with the clone (JovianDSS-Proxmox,
@@ -2224,7 +2290,9 @@ plugin reads its name as a volume's (`isIntermediate`,
 another name in a volume's form, such as `v_out:daily` or `vm_daily`, stays
 until a DeleteSnapshot with its name as the ID, or a person on the
 appliance, deletes it. Until then every DeleteVolume of the source answers
-FailedPrecondition ([risk 28](#risks)).
+FailedPrecondition ([risk 28](#risks)). CreateVolume deletes a volume that
+fails to grow through this function, and so takes the same snapshot with
+it ([question 139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume)).
 
 In `originPart` (`pkg/rest/types_methods.go:34`, `:205-210`), read an
 origin whole: the pool and the volume up to `/` and `@`, and the snapshot
@@ -2450,7 +2518,7 @@ creates of one snapshot name).
 ### Stage 5: the node
 [Stage_5_the_node](#stage-5-the-node)
 
-The node's calls after stage 1: the checks of a request, the stage, the read-only stage, the unstage, publish and unpublish, NodeExpandVolume and the capabilities, the commands that stop with their call, the lock, and the mount flags kept out of the log. The commit of the publish item comes after that of the commands item: the cleanup of a failed bind unmounts with the call's mounter, which the commands item adds ([question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path)).
+The node's calls after stage 1: the checks of a request, the stage, the read-only stage, the unstage, publish and unpublish, NodeExpandVolume and the capabilities, the commands that stop with their call, the lock, and the mount flags kept out of the log. The commit of the publish item comes after that of the commands item: the cleanup of a failed bind unmounts with the call's mounter, which the commands item adds ([question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path)). The commit of the commands item comes first of the stage: the stage, the reader-only stage and the unstage run their commands with the call's runner and mounter. The commit of the stage item adds what it and the unstage item use: `TargetNameHash` and `TargetName` in `pkg/common`, the check of the prefix, and the flag `--iqnprefix`, as the unstage item describes them.
 
 #### impl_plugin_node_requests_checked_before_any_action
 
@@ -2535,8 +2603,10 @@ one, and the library then formats it. The library keeps the decision to format a
 Before any command, look at the staging path, as stage 1 does: a mount of
 another device that exists answers AlreadyExists, a stale one is unmounted ([question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), and a corrupted mount of the volume's own device, or one whose file system turned read-only by itself, answers Internal, before any comparison or grow. When it is a mount of the volume's
 device, compare that mount with the request as well, as the node's mounter
-lists it (`List`, `/proc/mounts`). Compare its file system type with the
-capability's, ext4 where the capability names none, as the library formats.
+lists it (`List`, `/proc/mounts`). Leave its file system type out of the
+comparison. A disk that holds a file system is mounted with its own type,
+whatever type the capability names (step 3.4), so a stage whose capability
+names another type answers as the first did ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)).
 Compare whether it is read-only with the request: read-only for
 SINGLE_NODE_READER_ONLY
 ([impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)), and for a
@@ -2548,8 +2618,8 @@ comparison of a publish read the flags the same way. The refusal of
 [question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range) reads the access mode alone ([question 104](#104-td_plugin_node_read_only_mount_not_grown)). The
 library's own check of read-only, which decides whether it formats or
 repairs, takes a whole flag `ro` alone, and stays as it is. Answer OK
-when both match, and AlreadyExists, with what differs, when one does not.
-Leave the mount flags out of the comparison: the kernel lists a mount's
+when it matches, and AlreadyExists, with what differs, when it does not.
+Leave the mount flags out of the comparison as well: the kernel lists a mount's
 options in its own form, and leaves out flags such as `defaults`, so a
 comparison of flags would refuse a repeat that is identical.
 
@@ -2591,8 +2661,22 @@ The stage then does the steps of stage 1
       ext3, ext4 or xfs ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs));
       format it where it holds none: the library formats a disk that is
       mounted writable, and the node's own `mkfs` that of a reader-only
-      volume ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)); then mount it. When the
-      capability's type is `xfs`, mount with the option `nouuid`: a volume made from a volume or from a snapshot holds its
+      volume ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)); then mount it. Mount a disk
+      that holds a file system with the type that it holds, whatever type
+      the capability names: hand the library that type. The library mounts
+      with the type it is given, and only warns when the disk holds
+      another (k8s.io/mount-utils v0.30.0, `mount_linux.go:545-548`, `:585-588`, `:600-602`). The capability's type, or ext4 where it names none,
+      is the type of the format of an empty disk alone. Where the volume
+      context of the request holds the key `csi.joviandss.open-e.com/fstype` with ext3,
+      ext4 or xfs, format the empty disk with that type in place of the
+      capability's: CreateVolume chose it for a request that named
+      several types ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). A context
+      without the key leaves the capability's type, as for a volume of an
+      earlier release or one made by hand. So does a key with another
+      value, which the stage logs at Warn. So a volume made
+      from a source stages with its source's file system under any storage
+      class ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). When the type to mount is
+      `xfs`, mount with the option `nouuid`: a volume made from a volume or from a snapshot holds its
       source's UUID, and XFS refuses a second mount of one UUID ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid));
    5. grow the file system to the size of the device when the device is
       larger. A volume made from a source and grown under
@@ -2617,13 +2701,21 @@ The stage then does the steps of stage 1
 What must hold: NodeStageVolume answers success only when the staging path
 is a mount; a disk that holds a file system other than ext3, ext4 or xfs
 answers FailedPrecondition and is not mounted; a second stage after a first that succeeded leaves one session
-and one mount; a second stage with another file system type or another
-access mode answers AlreadyExists and changes nothing ([Testing](#testing)
-steps 15 and 28); the retry of a stage whose grow failed grows the file
+and one mount; a second stage with another
+access mode answers AlreadyExists and changes nothing, and one whose
+capability names another file system type answers OK ([Testing](#testing)
+steps 15 and 28); a disk that holds xfs, staged with a capability of ext4
+or of no type, is mounted as xfs with `nouuid`, and a disk that holds
+ext4, staged with a capability of xfs, is mounted as ext4, which the
+item's unit tests show, and step 4 for a volume made from a snapshot; an
+empty disk staged with a capability of xfs is formatted and mounted as
+ext4 when the volume context names ext4 under `csi.joviandss.open-e.com/fstype`, and as xfs
+when the context has no such key, which the item's unit tests show too
+([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)); the retry of a stage whose grow failed grows the file
 system, which the item's unit tests show; a volume made from a source and
 grown has a file system of its size, and a read-only mount is not grown
-([question 104](#104-td_plugin_node_read_only_mount_not_grown), [Testing](#testing) step 4); a capability of the type `xfs` is
-mounted with `nouuid`, so that a clone stages on the node of its source,
+([question 104](#104-td_plugin_node_read_only_mount_not_grown), [Testing](#testing) step 4); an xfs file system is
+mounted with `nouuid`, whatever type the capability names, so that a clone stages on the node of its source,
 which step 4 shows too; a flag of several options is read for `ro`, the
 last of `ro` and `rw` winning, a device whose sysfs entry belongs to
 another volume is not taken, a device that does not read answers Internal
@@ -2651,10 +2743,13 @@ mount writable: the kernel takes the last of `ro` and `rw`. Mount without
 repairing. When the device holds no file system, format it first with the
 node's own `mkfs`, and then mount it read-only ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). The
 library formats nothing for a read-only mount, and answers
-`UnformattedReadOnly` (k8s.io/mount-utils v0.30.0, `mount_linux.go:550-554`). Use the capability's type, or ext4
-where it names none, and the library's arguments, `-F -m0` for ext3 and
+`UnformattedReadOnly` (k8s.io/mount-utils v0.30.0, `mount_linux.go:550-554`). Use the type of the format that step 3.4 of the stage gives: the type
+that the volume context names ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)), or else the capability's, or ext4
+where it names none. Use the library's arguments, `-F -m0` for ext3 and
 ext4 and `-f` for xfs (`:556-568`), through the call's runner. The library
-then finds the file system, and mounts it read-only. `ISCSiStageVolume`
+then finds the file system, and mounts it read-only. A reader-only disk
+that holds a file system is mounted with the type that it holds, as every
+stage mounts one ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). `ISCSiStageVolume`
 answers every error of `FormatMountVolume` with Internal today
 (`pkg/node/iscsi_stage.go:115-117`). Keep the code of the error there.
 What must hold: a reader-only volume is formatted only when its disk holds
@@ -2690,25 +2785,39 @@ take the target from its name instead. Remove what only the old function
 used: `UnStageVolume` (`pkg/node/stage.go:50-67`) and `UMountDevice`
 (`pkg/node/host.go:163-185`). The logout is the iSCSI build's alone: the
 NFS build shares NodeUnstageVolume, and its unstage only unmounts, with
-the attempts of step 1, which both builds share ([question 13](#13-td_plugin_shared_code_changes_both_builds)), so it runs no
+the retry timing and limit of step 1, which both builds share ([question 13](#13-td_plugin_shared_code_changes_both_builds)), so it runs no
 `iscsiadm`. The unstage of the iSCSI build then does these steps:
 
-1. Unmount the staging path in attempts, until it is no mount
-   ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)). Each attempt unmounts the mount on top, with
-   `UnmountWithForce` and one second, after which the mount library runs
-   `umount -f`. The attempts start a second apart, and the node's flag
-   `--unmountattempts` gives their number, 16 when it is not set or is not
-   above 0. A path that is not a mount, or that does not exist, counts as
-   unmounted, and ends the attempts. After an attempt that fails, find
-   the processes that hold the mount's file system, and log a Warn line
+1. Inspect the mounts at the requested staging path in `/proc/self/mountinfo`.
+   For iSCSI, identify the visible mount and check its device against the
+   requested volume's full target name and LUN 0. Use the same sysfs
+   device-to-session check as the stage. Use the mount IDs and parent IDs
+   to distinguish stacked mounts at that exact path. If the path has no
+   mount, or every mount there is known to belong to another volume,
+   continue to step 2. If the visible mount belongs to another volume and
+   hides the requested volume, or the node cannot establish ownership,
+   return an error naming the path
+   before any logout or node-record deletion ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)).
+
+   Unmount a verified top mount, then read the stack again. Check ownership
+   before every retry. If the normal unmount times out after one second,
+   check the visible mount again before issuing `umount -f`. So the iSCSI
+   unstage runs the two commands itself, and not through
+   `UnmountWithForce`, which runs them with nothing between. Keep the retry interval of one second and the
+   `--unmountattempts` limit (default 16, also used for values at or
+   below zero) from [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out).
+   After a refused unmount, find the processes that hold the mount's
+   file system and log a Warn line
    that names the path, the attempt, its error, and each process by its
    PID, its command name and the file it holds. A process holds the file
    system when its current directory, its root, its executable, a file in
    `fd/` or a file in `maps` is on the mount's device, by its major and
    minor numbers. Read them in `/host/proc`, the host's processes, which
    the node's mount of the host's `/` shows (`deploy/joviandss/iscsi/joviandss-csi-node.yaml:112`). Write the attempts and that
-   lookup in a new file, `pkg/node/holders.go`. When every attempt
-   has failed, go on to step 2 all the same. The attempts run under the
+   lookup in a new file, `pkg/node/holders.go`. When the attempts run out,
+   inspect the stack again. If the requested volume is still verified on
+   top after refused unmounts, go on to step 2 under question 124. A
+   blocked or unidentified mount takes the error path above. The attempts run under the
    call's context, or one of 60 seconds for a call without a deadline
    ([question 73](#73-td_plugin_waits_without_call_deadline_last_60_seconds)). When it ends first, answer DeadlineExceeded, or Canceled,
    and run no logout.
@@ -2722,8 +2831,9 @@ the attempts of step 1, which both builds share ([question 13](#13-td_plugin_sha
       session to that portal exists;
    2. delete the node record,
       `iscsiadm -m node -p <portal> -T <iqn> -o delete`.
-4. Answer OK, or Internal when a mount stayed at the staging path after
-   step 1, naming the path, that mount and the processes last found. A
+4. After target cleanup, answer OK if the requested volume is absent
+   from the staging path. If its verified mount stayed after refused
+   unmounts, answer Internal and name the path, mount and last known holders. A
    step that fails answers Internal with its command and its output.
 
 What must hold: once a volume
@@ -2756,8 +2866,10 @@ and on a failed unmount. A mount that the check finds corrupted
 as a mount, and is unmounted: otherwise NodeUnstageVolume and
 NodeUnpublishVolume would fail on every retry, where today they answer OK
 and leave the mount. `UmountVolume` is also the unmount of
-NodeUnstageVolume (`pkg/node/nodeplugin.go:156`), so the unstage changes
-with it. In both calls a path that does not exist counts as unmounted, and
+NodeUnstageVolume today (`pkg/node/nodeplugin.go:156`). From the unstage
+item on, the unstage of both builds unmounts in attempts of its own, in
+`pkg/node/holders.go` ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)), and that of the iSCSI build
+checks the owner of the mount before each `umount` ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)). In both calls a path that does not exist counts as unmounted, and
 the call answers OK. Remove the target path after the unmount.
 
 When the target path of a publish is a mount already, compare it with the
@@ -2853,7 +2965,13 @@ journal or `mkfs` flushing, does not end at SIGKILL until that wait ends.
 Go's `Wait` waits for it, and `WaitDelay` bounds only the wait for its
 output, so its call answers only once the command ends, past its
 deadline, and holds the volume's lock until then: a retry answers
-Aborted. No signal can shorten that wait.
+Aborted. No signal can shorten that wait. The case is not solved in this
+document, and is left for later ([question 137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later), [risk 35](#risks), kub-testing T32).
+The children of a command that the node kills pass to the plugin, which is
+process 1 of its container and reaps none of them. Each stays a zombie, an
+ended process that holds one entry of the process table, until the node
+pod restarts. That is not solved here either, and is left for later
+([question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later), [risk 36](#risks), kub-testing T33).
 What must hold: when a call's time is up, no
 command of it, and no child of one, is left running, but for one that
 waits in the kernel, and a retry runs
@@ -3070,8 +3188,9 @@ What a user has to read before and after the upgrade.
 `docs/volume-and-snapshot-naming.md` for the new names and for the snapshot
 ID. In `docs/configuration.md` and `docs/configuration-nfs.md`, give the
 default of `idletimeout`, whose example stage 6 sets to 120 s, give the limit of the
-pool's name, and bring the section on the sidecars' timeouts in line with
-the manifests. The install guides are `docs/install.md`,
+pool's name, and bring the section on the sidecars' timeouts, in
+`docs/configuration.md`, to which the NFS guide links, in line with the
+manifests. The install guides are `docs/install.md`,
 `docs/install-nfs.md`, `docs/talos.md` and the section "Plugin
 installation" of `README.md`. In those of the iSCSI build, all but
 `docs/install-nfs.md`, name `ISCSIADM_HOST_PATH` and the node's flag
@@ -3088,16 +3207,21 @@ own ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node
 the node's flag the same value. Name
 there the file system types that the build supports, ext3, ext4 and xfs,
 with ext4 where a storage class names none, and say in the upgrade notes
-that a volume of another type no longer stages ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). In
+that a volume of another type no longer stages ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). Say
+there too that a volume made from a snapshot or from a volume keeps the
+file system of its source, whatever type its storage class names
+([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). Give there the rule for a request whose
+capabilities name several file system types, and the key of the volume
+context that carries the choice to the node ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). In
 `README.md`, rewrite "NGINX app with PV", and in
 `docs/volume-and-snapshot-naming.md` its section "Using a volume that
 already exists": a volume made on JovianDSS is renamed `v_<name>`, where
 the name holds only ASCII letters and digits, `_` and `-`, and the whole
 name has at most 128 characters, as the examples' `v_pv-test` is. In
 the same guide, give the ID of a snapshot that the plugin did not name,
-its name, or `sx_` and the hash of a name of more than 128 bytes. Say
+its exact name on JovianDSS. Say that a snapshot or volume whose name on JovianDSS exceeds 128 bytes has no ID until an operator renames it there ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). Say
 that two snapshots of one name share that ID, and that a
-VolumeSnapshotContent made by hand with such an ID imports the snapshot (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). In
+VolumeSnapshotContent made by hand with such an ID imports the snapshot (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). Warn that such a snapshot whose name is in a volume's form, such as `vm_daily`, is deleted with the last volume made from it, and with a volume made from it that fails to grow ([risk 28](#risks), questions [121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume) and [139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume)). In
 `docs/install-nfs.md`, say that the NFS build does not delete such a
 snapshot, and that its content takes the deletion policy Retain ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)). The user
 committed the notes of `docs/architecture/` in `e8ca217` ([question 96](#96-td_docs_architecture_notes_committed_before_stage_7)). In
@@ -3111,8 +3235,9 @@ document where it changes them, and the others are as written on
 2026-11-02, so 05 still shows the REST client on API v3, and 07 the status
 of that day. In
 `CHANGELOG.md`, list every answer that changes ([risk 2](#risks)), the new
-names and IDs ([risk 10](#risks)), the volumes and snapshots of an
-earlier release that are no longer served ([risk 15](#risks)), the start that fails
+names and IDs ([risk 10](#risks)), the volumes of an earlier release
+that are no longer served, and its snapshot IDs, which now read as names
+([risk 15](#risks)), the start that fails
 (risks 11 and 17), the publish that needs the Kubernetes API
 ([risk 16](#risks)), the claims for ReadWriteMany that the iSCSI build
 refuses ([risk 7](#risks)), the claim of a decimal size for a volume made from a snapshot
@@ -3132,12 +3257,21 @@ made from it needs a claim at least as large ([risk 21](#risks), [question 102](
 Add upgrade notes to the install guides of both builds: how to find a pod that ran on a
 node that never logged in to its target ([risk 1](#risks)); the release
 no longer serves the volumes that an earlier one named `vp_`, `vb_` or
-`vs_`, nor the snapshot IDs that it gave, and those volumes stay on the
+`vs_`, and those volumes stay on the
 appliance until someone removes them there; a snapshot that it named
 `sp_`, `sb_` or `ss_` is listed under its name, and a VolumeSnapshotContent
 made by hand with that name brings it back ([risk 15](#risks)); a node is drained, or its pods are
-restarted, when the node plugin is upgraded ([risk 13](#risks)). What must
-hold: every risk whose guard is a document finds its text there.
+restarted, when the node plugin is upgraded ([risk 13](#risks)); the
+snapshot IDs that an earlier release gave ([risk 15](#risks), [question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name)).
+Say of them: an ID whose base64 part holds `=`, `+` or `/` no longer names
+its snapshot, which stays on the appliance when its VolumeSnapshot is
+deleted; one without them names the snapshot whose whole name it is, which
+can be a different one. Before the upgrade, the ID in each
+VolumeSnapshotContent to keep is compared with the snapshot's name on
+JovianDSS. Where they differ, a VolumeSnapshotContent made by hand, with
+that name as its `spec.source.snapshotHandle`, takes its place, to make
+volumes from the snapshot and to delete it. What must hold: every risk
+whose guard is a document finds its text there.
 
 It closes no finding of its own. It has no diff; its changes are to the guides.
 
@@ -3154,13 +3288,14 @@ written with [What changes](#what-changes).
   ([external-attacher](https://github.com/kubernetes-csi/external-attacher),
   [external-provisioner](https://github.com/kubernetes-csi/external-provisioner)).
 - **The plugin would be compatible with CSI v1.9.0, except for four faults
-  this document leaves unfixed, eight answers that depart from a MUST on
+  this document leaves unfixed, nine answers that depart from a MUST on
   purpose and two that do not follow a SHOULD**
   ([What "compliant" means](#what-compliant-means)).
   csi-sanity's presets and the end-to-end
   storage tests of Kubernetes would pass. Among them, csi-sanity's tests of
   made-up IDs would pass (questions [5](#5-td_plugin_ctrl_delete_volume_unknown_id_answers_ok) and [21](#21-td_plugin_ctrl_unknown_ids_answered_as_missing_objects)). So would its test of a
-  snapshot name taken on another volume
+  snapshot name taken on another volume, but for a second create sent
+  before the pool's list shows the first, an exception below
   ([rule_csi_create_snapshot_name_taken_on_other_volume_answers_already_exists](#rule_csi_create_snapshot_name_taken_on_other_volume_answers_already_exists),
   [question 28](#28-td_plugin_ctrl_create_snapshot_name_checked_on_pool)). So would its test of a publish to a node
   that does not exist
@@ -3184,6 +3319,12 @@ written with [What changes](#what-changes).
     which no test sends. The first call would answer OK, and its repeat
     AlreadyExists, until the later record of kub-testing T27
     ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record));
+  - a call on a snapshot sent before the pool's list shows it. csi-sanity's
+    tests of DeleteSnapshot, of ListSnapshots by a snapshot ID and of a
+    snapshot name taken on another volume can then fail: a delete answers
+    OK and leaves the snapshot, a list is empty, and a second snapshot of
+    the name is made. [Risk 34](#risks) accepts the three, and [Testing](#testing)
+    steps 35 and 36 count the runs that fail ([question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted));
   - four answers that no test sends: a repeated stage or publish that
     differs only in what the node does not compare ([question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)), a call on an
     object of an earlier release ([question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id)), a snapshot ID that names two
@@ -3195,19 +3336,23 @@ written with [What changes](#what-changes).
   - a volume made from a source, asked to be larger, whose mount flags hold
     `ro`, which no test sends: its pod sees the size of its source
     ([question 104](#104-td_plugin_node_read_only_mount_not_grown));
-  - a node call on a volume that does not exist, which no test sends: it
-    answers Internal, where the specification asks for NotFound
+  - a NodeStageVolume or a NodePublishVolume on a volume that does not
+    exist, which no test sends: they answer Internal and FailedPrecondition,
+    where the specification asks for NotFound. The unstage and the unpublish
+    of such a volume answer OK
     ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared));
+  - a CreateVolume of the iSCSI build whose capabilities name several file
+    system types, which no test sends: it makes a volume of one type, and
+    passes over a type that the build does not support, where the
+    specification asks for an error ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported));
   - two answers that do not follow a SHOULD: a single-node volume published
     to every pod of its node ([question 85](#85-td_plugin_node_single_node_volume_published_to_every_pod_of_its_node)), and DeleteVolume refused for a
     volume that has snapshots.
-- **Every snapshot of the pool would be listed.** ListSnapshots would list
-  the snapshots of every volume of the build's kind, each under its name as
-  its ID: those of an earlier release, of other tools and of people, and
+- **ListSnapshots would report each addressable snapshot under its exact name.** A snapshot would be listed when its name and its volume's name each have at most 128 bytes, and its name does not end in a space (questions [140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space) and [142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). Such snapshots include those of an earlier release, of other tools and of people, and
   the intermediate snapshots of clones (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). A
   volume could be made from each, and DeleteSnapshot would delete each, but
   in the NFS build, which deletes only the snapshots that the plugin named
-  ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)). Risks 2, 14 and 15 carry what follows from it.
+  ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)). Risks 2, 14, 15 and 28 carry what follows from it.
 - **Each fix would stand alone.** Each would be a commit of its own that can
   be reverted without the others. The new names and IDs are the exception.
   The lookup of [question 49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name) rests on the search of [question 28](#28-td_plugin_ctrl_create_snapshot_name_checked_on_pool), and a revert
@@ -3266,14 +3411,14 @@ written with [What changes](#what-changes).
 - **New volumes and snapshots would carry names in the Proxmox plugin's
   format.** Those made before would keep their names on the appliance
   (questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)).
-- **The volumes that an earlier release named `vp_`, `vb_` or `vs_`, and
-  the snapshot IDs that it gave, would stop working after the upgrade.**
-  The plugin would no longer read those names as its own, nor those IDs
+- **The volumes that an earlier release named `vp_`, `vb_` or `vs_`
+  would stop working after the upgrade.**
+  The plugin would no longer read those volume names as its own
   (questions [51](#51-td_plugin_driver_todays_name_forms_no_longer_read) and [116](#116-td_plugin_driver_hash_forms_written_sx_and_vx), [risk 15](#risks)). A snapshot that
   an earlier release named `sp_`, `sb_` or `ss_` would be listed under its
   name, and a call with that name as its ID would find it
   ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)).
-- **A delete of such a volume, or with such a snapshot ID, would answer OK
+- **A delete of such a volume would answer OK
   and leave the object on the appliance**
   ([question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id), [risk 15](#risks)).
 - **A call with a snapshot ID would search the pool for its snapshot.**
@@ -3326,11 +3471,10 @@ targets that exist on the appliance; the REST module's contract; the CSI release
 the shipped sidecars, while they work; the NFS driver, except for the code
 it shares with the iSCSI build and the two new methods of the driver's
 interface. Those names stay on the appliance, and the
-plugin stops reading those of the volumes and the snapshots. New volumes and snapshots get names in
+plugin stops recognizing the old prefixes as its own. New volumes and snapshots get names in
 another format (questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and
 [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)), and the plugin reads that format only
-([question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read)). So a volume named `vp_`, `vb_` or `vs_`, and a snapshot
-ID of an earlier release, stop working with the upgrade ([risk 15](#risks)).
+([question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read)). So a volume named `vp_`, `vb_` or `vs_` stops working after upgrade ([risk 15](#risks)).
 A snapshot named `sp_`, `sb_` or `ss_` is listed and served under its name
 ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). The hash form `vs_` is among those that
 stop, because the new format writes the hash forms `vx_` and
@@ -3341,7 +3485,7 @@ plugin starts on a configuration without `idletimeout`, and then fails every
 request to the appliance. Such a configuration would work, with a default of
 120 s ([question 11](#11-td_plugin_timeouts_config_key_and_sidecar_flags)).
 A configuration that sets the key keeps its value. Not preserved: the
-decision brings risks 1, 2, 4, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 25, 26, 27, 28, 29, 30, 31, 32, 33 and 34. Risk 3 comes only if the
+decision brings risks 1, 2, 4, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35 and 36. Risk 3 comes only if the
 shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 8, 19, 23 and 24; the current code has risks 23 and 24 as well.
 
@@ -3470,17 +3614,13 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     Every CreateSnapshot would send one more request before it makes the
     snapshot. That request searches the pool's snapshots by name. In the
     recordings, the appliance returned the whole list of 920 snapshots in 50
-    to 110 ms. A search returns fewer snapshots than that, but for a
-    lookup by an ID `sx_` or `vx_` that no name holds, which reads the
-    whole pool ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). Still, a slow
+    to 110 ms. A search returns only the names matching its pattern. A slow
     appliance would slow every snapshot create with it. A failed search would
     fail the create. Two creates of one name on two volumes at the same
     moment meet on the lock of that name, and the second answers Aborted
     ([question 83](#83-td_plugin_ctrl_create_snapshot_locks_its_name)). Kubernetes does not send such a pair. DeleteSnapshot, ListSnapshots by a
     snapshot ID and CreateVolume from a snapshot would send the same
     search, to find the volume of their snapshot ([question 49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name)).
-    An ID `sx_` and a hash that no snapshot has as its name sends a second
-    search, which reads the whole pool ([risk 27](#risks)).
     Guard: the search is one request
     with `per_page=0`, and never walks the list page by page.
     [Testing](#testing) step 22 records the time in a pool of several
@@ -3498,8 +3638,7 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     ([question 46](#46-td_plugin_driver_names_shared_with_proxmox_plugin_on_purpose)).
     Both plugins would name volumes and snapshots the same way, on purpose.
     ListVolumes would show the Proxmox cluster's volumes that are named in
-    the forms the plugin reads, and ListSnapshots every snapshot of the
-    pool, whatever its name ([question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)). A DeleteVolume or a DeleteSnapshot with the ID of one of
+    the forms the plugin reads, and ListSnapshots the snapshots on that pool whose names and source volume IDs it can return ([question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)). A DeleteVolume or a DeleteSnapshot with the ID of one of
     them would delete it, unless a clone or a snapshot keeps a volume
     ([question 93](#93-td_plugin_ctrl_volume_with_clone_or_snapshot_not_deleted)). A DeleteVolume of a clone would also delete the snapshot it was
     made from, when that snapshot's name is in a volume's form
@@ -3511,7 +3650,13 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     ([question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check)). Since [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name) the snapshots of any
     tool have their names as IDs, so the same holds for a tool that gives
     the snapshots of several volumes one name, and ListSnapshots lists such
-    an ID once for each of them. A snapshot of that cluster can
+    an ID once for each of them. A DeleteSnapshot of such an ID deletes one
+    of them. When the CO does not get the answer, it sends the call again,
+    and the repeat finds the next snapshot of that name and deletes it too.
+    So each repeat deletes one more, which no call asked for
+    ([question 143](#143-td_plugin_ctrl_repeated_delete_snapshot_of_shared_id_deletes_next_one_declared)). Kubernetes sends such a DeleteSnapshot only for a
+    VolumeSnapshotContent made by hand with that ID and the deletion policy
+    Delete. A snapshot of that cluster can
     also have a clone named `se_` or `shv_` ([question 50](#50-td_plugin_driver_se_shv_sj_name_clones_made_to_attach_snapshot)). Today
     DeleteSnapshot deletes every clone whose name starts with `s`, such a
     clone among them
@@ -3531,24 +3676,40 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     of it answers OK and the snapshot stays under the clone, CreateVolume
     from it fails at each retry, ListSnapshots gives the volume it left as
     its source, and a repeated CreateSnapshot of its name answers as if it
-    were still there. Guard: none in the code.
-15. **Volumes and snapshots of an earlier release that stop working**
-    (questions [51](#51-td_plugin_driver_todays_name_forms_no_longer_read), [52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id) and [116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). After the upgrade the plugin would
-    read the new format only. Kubernetes still holds the ID of every volume
-    and snapshot that an earlier release made. Those named `vp_`, `vb_`,
-    `vs_`, `sp_`, `sb_` or `ss_` would no longer be served. In a Kubernetes cluster that
-    is every volume and every snapshot an earlier release made: Kubernetes
-    names them `pvc-<uuid>` and `snapshot-<uuid>`, which are plain names,
-    stored as `vp_…` and `sp_…`. A volume in the hash form
+    were still there. JovianDSS also makes and lists, for a person or
+    another tool, a snapshot whose name ends in a space, and can neither
+    read nor delete it by that name. ListSnapshots leaves such a snapshot
+    out in each of its forms, so the plugin gives no ID for it
+    ([question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space)). A call that names it all the same, from a
+    VolumeSnapshotContent made by hand, keeps its answer. DeleteSnapshot
+    answers OK, and the snapshot stays. CreateVolume from it fails at each
+    retry. DeleteVolume of a volume made from it takes it as gone, when its
+    name is in a volume's form. A delete of its volume on JovianDSS removes
+    it. kub-testing T30 keeps the case for a later look. Guard: none in the
+    code, apart from the list that leaves such a snapshot out.
+15. **Old volume names and stored snapshot handles after upgrade**
+    (questions [51](#51-td_plugin_driver_todays_name_forms_no_longer_read), [52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id) and [116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). Kubernetes keeps the IDs issued before upgrade.
+    A volume named `vp_`, `vb_` or `vs_` would no longer be served. An
+    earlier release gives the volume of a claim `pvc-<uuid>` the name
+    `vp_pvc-<uuid>`, and a snapshot `snapshot-<uuid>` the name
+    `sp_snapshot-<uuid>`.
+    Its snapshot ID is that name, `_` and the base64 of the volume's name
+    (`pkg/driver/snapid.go:57-59`). After upgrade the whole ID is read as
+    the name of a snapshot on JovianDSS. The base64 of `vp_pvc-<uuid>` ends
+    in `=`, which no snapshot's name holds, so such an ID is answered as one
+    the plugin cannot have made, with no request: DeleteSnapshot answers OK
+    and leaves the snapshot on the appliance, and CreateVolume answers
+    NotFound. An ID whose base64 holds no `=`, `+` or `/`, such as
+    `sp_daily_dnBfYWJj`, is searched for, and can find a different snapshot
+    that has that whole ID as its name ([question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name)).
+    A volume in the hash form
     `vs_` would stop working too, because the new format writes that form
     `vx_` ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). An earlier release gives a volume that form for a CSI
     name of more than 125 characters, or of more than 75 bytes with a
     character other than a letter, a digit, `_` or `-`. A pod that runs on a volume that is no longer
     served would keep running. The volume could not be published again, so
-    a pod that starts later, or on another node, would not get it. No volume
-    could be made from such a snapshot. A DeleteVolume or a DeleteSnapshot of
-    one would answer OK. Kubernetes would then remove its own object, and
-    the volume or the snapshot would stay on the appliance. A
+    a pod that starts later, or on another node, would not get it. A DeleteVolume would answer OK and Kubernetes would
+    remove its own object while the volume stayed on the appliance. A
     ControllerUnpublishVolume would answer OK and leave the volume attached
     to its target. A CreateVolume that is repeated across the upgrade would
     make a second volume under the new name. The NFS build shares the code
@@ -3561,11 +3722,10 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     by hand with the ID that ListSnapshots gives brings it back, and a
     volume can be made from it.
     A repeat of that CreateVolume answers AlreadyExists ([risk 26](#risks)).
-    The changelog and the upgrade notes say that
-    the release no longer serves these volumes and snapshots, and that they
-    stay on the appliance until someone removes them there. The naming
-    guide of stage 8 says how to bring such a snapshot back under its new
-    ID: a VolumeSnapshotContent made by hand with its name.
+    The changelog and the upgrade notes say which volumes and which
+    snapshots stay on the appliance, and how to find a saved ID that can
+    name a different snapshot after upgrade. The naming guide of stage 8
+    says how to import a snapshot by its name on JovianDSS.
 16. **A publish that depends on the Kubernetes API**
     ([question 54](#54-td_plugin_ctrl_publish_looks_node_up_among_cluster_nodes)). Every ControllerPublishVolume would ask the
     Kubernetes API for its node before it sends the appliance a request.
@@ -3691,26 +3851,17 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     names the origin that was not read. Once the volume is deleted on the
     appliance, the next repeat makes it again. The fix is left to a later
     record, kub-testing T27.
-27. **A lookup that reads the whole pool**
-    ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). A call with a snapshot ID `sx_` and a
-    hash that no snapshot has as its name reads every snapshot of the pool
-    in one reply. So does ListSnapshots with a source volume ID `vx_` and a
-    hash that no volume has as its name. Such an ID is the hash of a
-    snapshot's or a volume's name of more than 128 bytes, which another
-    tool or a person made, or the name of a snapshot in the hash form that
-    is gone. The REST module reads no reply larger than its setting
-    `maxreplysize`, 1 MiB by default (`pkg/rest/rproxy.go:46`, `:113-122`).
-    An entry of the list has about 175 bytes, so the reply passes the limit
-    at about 6,000 snapshots in the pool
-    (`review/2026-12-11-adr-0003-readiness-review-13.md`, finding 3). The
-    call would then answer Internal, while ListSnapshots of the pool, read
-    page by page, still lists the snapshot. A DeleteSnapshot repeated after
-    the first deleted a snapshot in the hash form would answer Internal
-    there too. A search for a short name, such as `daily`, matches every
-    name that holds it, and its reply grows with them. Kubernetes makes no
-    snapshot in the hash form, since it generates no name that long.
-    Guard: the message of the answer names `maxreplysize`, which the
-    configuration can raise (`pkg/common/common.go:76-78`).
+27. **A name search whose matches exceed the REST reply limit**
+    ([questions 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name) and [144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept)). A search for a short name such
+    as `daily` can match many names on JovianDSS. If its reply exceeds
+    `maxreplysize`, 1 MiB by default, the call answers Internal. Guard: the
+    error names the setting (`pkg/rest/rproxy.go:120-122`,
+    `TestReplySizeLimit`), and the operator raises it. The anchored search,
+    once the recordings show that JovianDSS takes it, makes the reply hold
+    only the snapshots of that name ([question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept), kub-testing T31). The controller compares
+    the names byte for byte in either case. An ID in the hash form that no
+    snapshot has as its name is searched for as any other name, and never
+    makes the plugin read the whole pool.
 28. **A snapshot named like a volume, deleted with a volume made from it**
     ([question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume)). DeleteVolume takes with a volume the snapshot it
     was made from whenever that snapshot's name is in a volume's form,
@@ -3718,7 +3869,9 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     none, and `_`: `v_…` and `vh_…`, and also `vm_daily`, `vb_x` or
     `vacation_2026`. A person or another tool that names a snapshot so, and
     makes a volume from it through the plugin, loses the snapshot with the
-    last such volume. Two other paths delete such a snapshot: the retry of
+    last such volume. A CreateVolume from such a snapshot whose grow fails
+    deletes its new volume in the same way, and the snapshot with it: every
+    retry of the claim then answers NotFound ([question 139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume)). Two other paths delete such a snapshot: the retry of
     a clone replaces a snapshot that has the new volume's name
     ([impl_plugin_driver_clone_retry_makes_the_clone](#impl_plugin_driver_clone_retry_makes_the_clone)), and DeleteVolume removes from its
     volume every such snapshot without a clone whose name the plugin reads
@@ -3736,7 +3889,8 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     `recursively_dependents`, the one flag that deletes the clones of a
     snapshot, so no other volume goes; the message names the snapshot; the
     cleanup of the source's DeleteVolume removes an intermediate snapshot
-    left without a clone when the plugin reads its name ([question 82](#82-td_plugin_ctrl_delete_volume_cleans_intermediate_snapshots_first)).
+    left without a clone when the plugin reads its name ([question 82](#82-td_plugin_ctrl_delete_volume_cleans_intermediate_snapshots_first)); the
+    naming guide of stage 8 warns of such names.
 29. **A volume of another file system type, made by an earlier release**
     ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). An earlier release formats any type that the
     capability names and the image formats: ext2, vfat and exfat too. Under
@@ -3747,11 +3901,13 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     names the type and the three that the build supports, and the upgrade
     notes say so. Support for more types is left to kub-testing T28.
 30. **An unstage logs out under a mount that stayed**
-    ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)). When every attempt to unmount the staging path fails, the
+    ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)). When every unmount of the verified volume fails, the
     iSCSI build logs out of the target while the path still holds a mount
     of the volume. What its file system had not written is lost, and the
     processes that held it get I/O errors. The call answers Internal, and
-    the CO sends the unstage again. Since the unstage answered an error, a
+    the CO sends the unstage again. If logout removed the device and the
+    retry cannot establish the remaining mount's ownership, it returns an
+    error and leaves that mount for the operator ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)). Since the unstage answered an error, a
     CO may also publish the volume again without a new stage: CSI asks for
     a stage only after an unstage that succeeded
     ([NodeStageVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodestagevolume)). That publish binds the staging mount, whose
@@ -3821,11 +3977,31 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     T29). CreateVolume sends the search 7 times, 1 s apart, so for it only
     a lag of more than 6 s misses. A CreateVolume from an ID that no
     snapshot has takes about 6 s more, as csi-sanity's test of such a
-    source does. So does one from an ID `sx_` and a hash, found or not,
-    since the search by name never matches a hash. Guard: Testing steps 35
+    source does. A visible snapshot whose name on JovianDSS equals the ID is found at the first search, including one named `sx_<hash>`. Guard: Testing steps 35
     and 36 run these tests 20 times, and count the runs that fail and the
     snapshots and volumes left. An operator finds the snapshot on the
     volume that DeleteVolume refuses, and deletes it.
+35. **A command that waits in the kernel outlives its call**
+    ([question 137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later)). Linux does not end a killed process while it waits in the
+    kernel for a device: `umount` on a device whose iSCSI session is being
+    recovered, `mount` during the replay of a journal, `mkfs` while it
+    writes out its file system. The node waits for the command, so the
+    call answers past its deadline and keeps the lock of the volume. Every
+    retry answers Aborted until the wait ends: when the session is back,
+    or after open-iscsi's `replacement_timeout`. Questions 60 and 129 say
+    that nothing of a call outlives it, which does not hold here. The
+    issue is unsolved, and is left for later (kub-testing T32). Guard:
+    none in the code; the lock keeps a second command off the device.
+36. **Zombies of the commands that the node kills**
+    ([question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later)). The plugin is process 1 of its container, and reaps only the
+    commands that it starts. When the node kills a command with its
+    children, such as `fsck` and its checker, each child stays a zombie
+    until the node pod restarts: an ended process that holds one entry of
+    the process table. They add up with every call that runs out of time
+    during such a command. Nobody checked whether a killed `iscsiadm`
+    leaves its lock behind. The issue is unsolved, and is left for
+    later (kub-testing T33). Guard: none in the code; a restart of the
+    node pod clears them.
 
 ## Affected systems and files
 [Affected_systems_and_files](#affected-systems-and-files)
@@ -3840,7 +4016,7 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 | REST module | a default of 120 s for the request timeout `idletimeout` ([question 11](#11-td_plugin_timeouts_config_key_and_sidecar_flags)); the request log line, showing each request's duration, its local port and whether its connection was reused ([question 17](#17-td_lab_debug_cycle_allowed)); the `search` of the pool's snapshot list ([question 28](#28-td_plugin_ctrl_create_snapshot_name_checked_on_pool)); the read of a target's volumes, which a publish needs when its attach is answered busy or its LUN number in use ([impl_plugin_driver_publish_waits_cleans_up_and_checks_a_busy_attach](#impl_plugin_driver_publish_waits_cleans_up_and_checks_a_busy_attach)); the calls that set the size of a volume and of a NAS volume, for a volume that is made from a source and asked to be larger ([impl_plugin_ctrl_create_volume_answers_source_and_size](#impl_plugin_ctrl_create_volume_answers_source_and_size)), and the read of a volume's block size for its grow | `pkg/rest/rproxy.go`, `pkg/rest/entrielisters.go`, `pkg/rest/storageapi.go`, `pkg/rest/nas_volumes.go`, `pkg/rest/targets.go`, `pkg/rest/error_catalogue.go` and its types, `pkg/rest/types_methods.go`, `pkg/common` |
 | Manifests | the node's log level, the examples, `idletimeout: 120s` in the example configurations ([question 58](#58-td_plugin_example_configurations_set_idletimeout_120s)), a `--timeout` of 60 s for the attacher and of 150 s for the provisioner; the sidecars themselves only if the shipped ones fail on the lab ([question 19](#19-td_plugin_shipped_sidecars_kept)); the path of the host's `iscsiadm` as a variable of the node manifests, and a wrapper in the image that tries the usual paths when the variable is not set ([question 33](#33-td_plugin_node_iscsiadm_path_variable_in_manifest_else_usual_paths)); the kubelet's directory mounted into the node container, with its mounts passed on to the host ([question 32](#32-td_plugin_node_kubelet_dir_shared_with_host_publish_checks_staging_mount)) | `deploy/`, `deploy/container/scripts/iscsiadm` |
 | Unit tests | the unit tests of every item, written in stage 7; `make test` and `make vet` cover `pkg/node`, and `make vet` `pkg/common` ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)) | the test files of `pkg/`, `Makefile` |
-| Docs | install guides, upgrade notes, changelog; in the configuration guide, the section on the sidecars' timeouts, which exists and has to follow the manifests once they set the flags, and the default of `idletimeout`, and the limit of the pool's name ([question 57](#57-td_plugin_pool_name_at_most_12_characters_checked_at_start)); the form of a snapshot ID (questions [24](#24-td_plugin_driver_snapshot_id_within_128_bytes), [49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name) and [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)), the flags `--diskreadtimeout` ([question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)), `--unmountattempts` ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)) and `--iqnprefix` ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)), and the names of new volumes and snapshots (questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)); that the volumes and snapshots an earlier release named in today's forms are no longer served ([question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read)); the key `blocksize`, and the advice to ask for sizes that the block size divides (questions [102](#102-td_plugin_ctrl_snapshot_size_kept_and_block_multiple_sizes_documented) and [105](#105-td_plugin_volume_size_rounded_to_configured_block_size)); the space a small block size reserves, the block size of new volumes on JovianDSS 2, and a clone's block size ([risk 22](#risks)) | `docs/`, `docs/configuration.md`, `docs/volume-and-snapshot-naming.md`, `CHANGELOG.md` |
+| Docs | install guides, upgrade notes, changelog; in the configuration guide, the section on the sidecars' timeouts, which exists and has to follow the manifests once they set the flags, and the default of `idletimeout`, and the limit of the pool's name ([question 57](#57-td_plugin_pool_name_at_most_12_characters_checked_at_start)); the form of a snapshot ID (questions [24](#24-td_plugin_driver_snapshot_id_within_128_bytes), [49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name) and [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)), the flags `--diskreadtimeout` ([question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)), `--unmountattempts` ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)) and `--iqnprefix` ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)), and the names of new volumes and snapshots (questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)); the old volume prefixes and the use of physical snapshot names after upgrade ([question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read)); the key `blocksize`, and the advice to ask for sizes that the block size divides (questions [102](#102-td_plugin_ctrl_snapshot_size_kept_and_block_multiple_sizes_documented) and [105](#105-td_plugin_volume_size_rounded_to_configured_block_size)); the space a small block size reserves, the block size of new volumes on JovianDSS 2, and a clone's block size ([risk 22](#risks)) | `docs/`, `docs/configuration.md`, `docs/volume-and-snapshot-naming.md`, `CHANGELOG.md` |
 | Lab | beside csi-sanity, a test with a real volume and the end-to-end storage tests of Kubernetes | kub-testing |
 | Unused code | the leftovers of [Dead code](#dead-code) removed in a commit of their own ([question 29](#29-td_plugin_leftover_unused_code_removed)) | `pkg/controller`, `pkg/driver`, `pkg/pluginserver`, `pkg/rest`, `app/joviandssplugin` |
 | Not affected | the appliance's API and the names of the objects that exist on it; the NFS driver and the NFS node code, except the code they share with the iSCSI build and the two new methods of the driver's interface ([question 13](#13-td_plugin_shared_code_changes_both_builds)); panic recovery in the gRPC server and which initiators a target admits, both left to later records (questions [8](#8-td_plugin_panic_recovery_later_record) and [7](#7-td_plugin_target_access_per_node_later_record)) | |
@@ -3855,7 +4031,7 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 | `pkg/rest/error_catalogue.go`, `pkg/rest/reqtypes.go`, `pkg/rest/types.go`, `pkg/rest/types_methods.go` | the tables of errors, the bodies and the types of the new calls of the REST module; the read of a volume's `volblocksize`; the whole read of an origin, for [impl_plugin_driver_delete_volume_removes_its_intermediate_snapshot](#impl_plugin_driver_delete_volume_removes_its_intermediate_snapshot) | 4 |
 | `pkg/driver/lunid.go`, `pkg/driver/snapid.go` | the leftovers; [impl_plugin_driver_names_in_the_proxmox_format](#impl_plugin_driver_names_in_the_proxmox_format), [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name) | 2, 3 |
 | `pkg/driver/targetid.go`, `pkg/pluginserver/pluginserver.go` | [impl_plugin_leftover_code_removed](#impl_plugin_leftover_code_removed); in `pluginserver.go`, the error of a failed setup logged once; in `targetid.go`, the shared hash and name of a target, `jcom.TargetNameHash` and `jcom.TargetName` | 2, 4, 5 |
-| `pkg/common/accessmodes.go` (new) | the lists of access modes of each build and the check of a capability, for [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build) | 4 |
+| `pkg/common/accessmodes.go` (new) | the lists of access modes of each build, the check of a capability, and the choice of a volume's file system type from the capabilities of its request ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)), for [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build) | 4 |
 | `pkg/common/common.go` | the hash and the whole name of a target, `TargetNameHash` and `TargetName`, which the driver and the node share, and the check of the target prefix, moved from `pkg/controller`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out); the comment of `idletimeout`; the key `blocksize` of the `iscsi` section | 4, 5, 6 |
 | `pkg/common/names.go` (new), `pkg/common/ids.go` (new), `pkg/driver/ids.go` (new) | the code of the segments "A name from a CSI name" and "An ID from a request", and of the segment "A snapshot from its ID", under [Code segments](#code-segments): its IDs and their reading in `pkg/common/ids.go`, and what asks the pool in `pkg/driver/ids.go` ([question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)) | 3 |
 | `pkg/driver/intermediate.go` (new) | the name of a clone's intermediate snapshot, for [impl_plugin_driver_clone_intermediate_snapshot_hashed_when_too_long](#impl_plugin_driver_clone_intermediate_snapshot_hashed_when_too_long) | 3 |
@@ -3867,15 +4043,15 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 | `pkg/driver/driver.go` | the two new methods of the interface, `FindSnapshot` and `ResizeVolume` | 3, 4 |
 | `pkg/driver/lists.go` | `ownSnapshotName` and `ownSnapshotNames` removed, once the filters of the snapshot lists no longer call them, for [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name) | 3 |
 | `pkg/rest/rproxy.go` | [impl_plugin_rest_idletimeout_defaults_to_120s](#impl_plugin_rest_idletimeout_defaults_to_120s), [impl_plugin_rest_request_log_line_shows_duration_port_and_reuse](#impl_plugin_rest_request_log_line_shows_duration_port_and_reuse) | 6 |
-| `pkg/controller/controllerplugin.go` | the leftovers; the IDs, the name check of CreateSnapshot and the pool's name; the items of stage 4 that change a call of the controller; `checkIQNPrefix` moved to `pkg/common`, for the node's flag `--iqnprefix` | 2, 3, 4, 5 |
+| `pkg/controller/controllerplugin.go` | the leftovers; the IDs, the name check of CreateSnapshot and the pool's name; the items of stage 4 that change a call of the controller, among them the type chosen for several file system types and its key in the volume context (question 148); `checkIQNPrefix` moved to `pkg/common`, for the node's flag `--iqnprefix` | 2, 3, 4, 5 |
 | `pkg/controller/listers.go` | the IDs of the entries of ListSnapshots, for [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name); [impl_plugin_ctrl_list_volumes_source](#impl_plugin_ctrl_list_volumes_source) | 3, 4 |
 | `pkg/controller/nodes.go` (new), `go.mod`, `go.sum` | [impl_plugin_ctrl_publish_looks_its_node_up](#impl_plugin_ctrl_publish_looks_its_node_up) | 4 |
 | `app/joviandssplugin/main.go` | the leftovers; [impl_plugin_failed_setup_ends_the_process](#impl_plugin_failed_setup_ends_the_process); the flag `--diskreadtimeout`, for [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts); the flag `--unmountattempts`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out); the flag `--iqnprefix`, for the same item and the stage's check of its target ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)) | 2, 4, 5 |
 | `pkg/common/vars.go` | `DiskReadTimeout` and its default of 60 seconds, for [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts); `UnmountAttempts` and its default of 16, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out); `IQNPrefix` and its default `iqn.csi.2019-04`, for the same item | 5 |
 | `pkg/node/nodeplugin.go` | [impl_plugin_node_publish_checks_before_it_makes_the_target_path](#impl_plugin_node_publish_checks_before_it_makes_the_target_path); the pass of a corrupted staging path, for [impl_plugin_node_stage_fails_when_no_address_logs_in](#impl_plugin_node_stage_fails_when_no_address_logs_in); the checks of a request, NodeExpandVolume, the capabilities, the lock and the log; the unstage's logout, in the iSCSI build alone | 1, 5 |
 | `pkg/node/iscsi_stage.go` | [impl_plugin_node_stage_fails_when_no_address_logs_in](#impl_plugin_node_stage_fails_when_no_address_logs_in); the earlier session, the records of every address and the logins in rounds, the wait context, the wait for the device, the check of its session and LUN and the check that it reads, and the commands; the logout in place of `ISCSiUnStageVolume`; the code of a failed read-only stage kept | 1, 5 |
-| `pkg/node/host.go`, `pkg/node/publish.go`, `pkg/node/stage.go` | the read-only stage, `nouuid` for `xfs`, the mount checks, the unpublish and the unstage; the mount and the format that stop with their call; the mount flags masked in the library's error | 5 |
-| `pkg/node/holders.go` (new) | the unmount attempts of the unstage, and the lookup of the processes that hold a mount in `/host/proc`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out) ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)) | 5 |
+| `pkg/node/host.go`, `pkg/node/publish.go`, `pkg/node/stage.go` | the read-only stage, `nouuid` for `xfs`, the mount with the type that the disk holds and the format with the type of the volume context (questions 141 and 148), the mount checks, the unpublish and the unstage; the mount and the format that stop with their call; the mount flags masked in the library's error | 5 |
+| `pkg/node/holders.go` (new) | the unmount attempts of the unstage, the check of each mount's owner before its unmount (question 147), and the lookup of the processes that hold a mount in `/host/proc`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out) ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)) | 5 |
 | `pkg/node/callmount.go` (new) | the command and the mounter of a call, each command in a process group of its own, and the runner of the mount library ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)), for [impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call) | 5 |
 | `pkg/rest/rproxy_test.go`, `pkg/rest/calls_test.go` | the unit tests that two items of stage 6 change | 6 |
 | `pkg/driver/lunid_test.go`, `pkg/driver/lists_test.go`, `pkg/rest/errors_test.go`, `pkg/controller/lists_test.go`, `pkg/controller/volumes_test.go`, `pkg/driver/delete_test.go`, `pkg/common/common_test.go` | the unit tests that items of stages 3, 4 and 6 break, which the implementing agent changes in the same commit | 3, 4, 6 |
@@ -3897,6 +4073,10 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 The unit tests that a step names are written in stage 7, with those of the
 items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)). Its cases on the lab run as the step says.
 
+A step can hold cases that the items of several stages bring. Each case
+runs from the stage of the item that brings it, and the step runs in full
+once all of those stages are in, unless the step names its stage.
+
 1. **A successful snapshot delete**
    ([crash_plugin_driver_iscsi_delete_snapshot_reads_code_of_nil_error](#crash_plugin_driver_iscsi_delete_snapshot_reads_code_of_nil_error)).
    DeleteSnapshot answers OK, the controller keeps running, and the
@@ -3908,14 +4088,16 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
    an empty list. With the ID of a snapshot and, as its source, the ID of
    another volume, it answers an empty list too
    ([question 35](#35-td_plugin_five_smaller_faults_of_reviews_fixed_here)). When the appliance cannot be read, it answers an error and
-   does not crash. ListSnapshots without a filter lists every snapshot of
+   does not crash. ListSnapshots without a filter lists every addressable snapshot of
    the pool on a zvol (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)), each under its
    name: a snapshot made by hand on the appliance with a name the plugin
    does not give, and the intermediate snapshot of a clone. A snapshot made
-   by hand whose name has more than 128 bytes is listed under `sx_` and the
-   hash of its name. ListSnapshots by each of these IDs answers that
-   snapshot, ListSnapshots by its source volume ID lists it, and a volume
-   can be made from the first. Send that CreateVolume once: a repeat of it
+   by hand whose name has 129 bytes is absent. A 128-byte name is returned
+   exactly. A short snapshot name on a 129-byte parent is also omitted
+   because the entry would have no valid source volume ID. ListSnapshots
+   by the ID of each listed snapshot returns that snapshot and its source
+   volume. A volume is made from the short hand-made snapshot, by its exact
+   name, with one CreateVolume: a repeat of it
    answers AlreadyExists, which a later record corrects
    ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record), [risk 26](#risks)).
 3. **The creation time of a snapshot**
@@ -3936,7 +4118,9 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
    ext3, ext4 and xfs; a disk formatted ext2 by hand behind a capability
    of ext4 answers FailedPrecondition at stage, and is not mounted
    ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). From stage 5 on, an XFS volume made from a volume or from a snapshot stages
-   on the node where its source is staged ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)). In the iSCSI build, a
+   on the node where its source is staged ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)). So does
+   one whose storage class names ext4 or no type: it is mounted as xfs,
+   and its pod reads the data of its source ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). In the iSCSI build, a
    CreateVolume from a source with a larger size asked for and a capability
    of SINGLE_NODE_READER_ONLY answers OutOfRange, and nothing is made on the
    appliance ([question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range)). A volume made from a source and left at
@@ -3969,6 +4153,18 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
    they check its support ([question 114](#114-td_plugin_node_capability_without_access_mode_answers_invalid_argument)).
    GetCapacity with a capability of a mode the build does not support
    answers OK with an available capacity of 0 ([question 94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers_zero)).
+   A CreateVolume of the iSCSI build whose capabilities name xfs and no
+   type makes a volume, and its volume context names ext4 under
+   `csi.joviandss.open-e.com/fstype`. One of xfs and ext3 names xfs there, one of
+   btrfs and xfs names xfs too, and one of btrfs alone answers
+   InvalidArgument and makes nothing. A request whose capabilities name
+   one type answers no such key. An empty disk whose stage has a
+   capability of xfs and a context that names ext4 is formatted ext4.
+   ValidateVolumeCapabilities confirms xfs and ext4 asked together, and
+   confirms nothing for btrfs and xfs; GetCapacity answers the pool's
+   free space for the first pair and 0 for the second ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)).
+   Kubernetes gives every capability of a request one type, so the unit
+   tests of the two items show these cases.
    The NFS build confirms a multi-node writer and provisions a claim for it
    ([question 26](#26-td_plugin_ctrl_nfs_build_accepts_multi_node_access_modes)). The lab cannot run that case yet.
    A mount capability without an access mode is checked with
@@ -4012,9 +4208,12 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
    ListSnapshots such as `a.b` or `a?b`, with a character that JovianDSS
    does not take in a volume's name: its list is empty ([question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)). The
    controller keeps running on all of them. An ID that an earlier release
-   gave is answered as a made-up one, with no request: the volume ID `vp_x`,
-   and the snapshot ID `sp_x_dnBfYQ==`, whose `=` no snapshot's name holds
-   (questions [51](#51-td_plugin_driver_todays_name_forms_no_longer_read), [52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id), [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)). A source
+   gave is answered as a made-up one, with no request, when it is the volume
+   ID `vp_x`, or a snapshot ID that holds `=`, `+` or `/`, such as
+   `sp_x_dnBfYQ==`, which no snapshot's name holds
+   (questions [51](#51-td_plugin_driver_todays_name_forms_no_longer_read), [52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id), [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)). A snapshot ID of an earlier release without
+   those characters, such as `sp_daily_dnBfYWJj`, is searched for as a
+   name (step 25, [question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name)). A source
    volume ID of ListSnapshots with a known prefix and a rest that does not
    fit, such as `v_`, is not answered InvalidArgument: it is read as the
    name of any volume and asked for, and no volume has it, so its list is
@@ -4025,7 +4224,7 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
    controller keeps running. Every call that requires a volume ID answers
    InvalidArgument when the ID is empty. ListSnapshots treats its two IDs as
    filters that a request may leave out. With both empty, it lists every
-   snapshot. A ControllerPublishVolume without a node ID or a capability is
+   addressable snapshot. A ControllerPublishVolume without a node ID or a capability is
    answered InvalidArgument, whatever the volume ID. A CreateSnapshot without
    a name is answered InvalidArgument. The call reads its source volume ID
    before it checks the name. ControllerUnpublishVolume answers
@@ -4196,7 +4395,8 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
     its source answers OK with the snapshot that exists. A name that only
     contains another snapshot's name is not taken for it. Neither is a name
     that matches it in another case. The search finds both, and the exact
-    check keeps neither. A NAS volume's snapshot of the same name does not
+    check keeps neither. With the anchored search of [question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept) the search finds only the second, and the exact check
+    still drops it. A NAS volume's snapshot of the same name does not
     make the iSCSI build answer AlreadyExists. The time CreateSnapshot takes
     is recorded in a pool of several hundred snapshots, and so is the time
     of a DeleteSnapshot, which sends the same search
@@ -4251,24 +4451,27 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
     DeleteSnapshot of a snapshot made by hand answering FailedPrecondition
     and deleting nothing, and of a snapshot in each of the plugin's three
     forms deleting it ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)).
-    The hand-made snapshot of step 2 whose ID is `sx_` and a hash is in the
-    pool beside the plugin's own `sx_` snapshot, and a call with either ID
-    acts on the snapshot of that ID. The request log line shows one search
-    for the plugin's own, and for the hand-made one that search and then an
-    empty one ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). With `maxreplysize` set below the
-    size of the pool's list, a call with the hand-made one's ID answers
-    Internal and names `maxreplysize`, while ListSnapshots of the pool
-    lists that snapshot ([risk 27](#risks)). ListSnapshots with the ID of the `vx_`
-    volume as its source volume lists the snapshots of that volume ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)),
-    with no empty search. Two snapshots of one name made by hand on two
+    In a pool whose whole list exceeds `maxreplysize`, the lab keeps a
+    snapshot with a 129-byte name, and another one named `sx_` and the
+    SHA-256 of that long name. The limit admits the reply of the search. A
+    lookup by that ID finds only the snapshot of that name. Its delete
+    deletes it, and a repeat answers OK. ListSnapshots by that ID then
+    answers an empty list, and CreateVolume from it answers NotFound after
+    its tries. The snapshot of the long name stays on the appliance. The
+    request log shows only searches for the name asked for. The same holds
+    for a source volume ID of ListSnapshots in the form `vx_` and a hash: its
+    snapshots are listed only while a volume of that name exists.
+    Two snapshots of one name made by hand on two
     zvols are listed twice under one ID, and a call with that ID acts on
     the first that the search returns ([question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check)).
     A snapshot made before the change in the form `sp_`, `sb_` or `ss_` is
     listed under its name, and a volume can be made from it under that ID
     (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). A repeat of that CreateVolume
-    answers AlreadyExists ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)). A call with the ID that the
-    earlier release gave such a volume or snapshot is answered as one with
-    a made-up ID. DeleteVolume of
+    answers AlreadyExists ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)). For iSCSI, the lab makes snapshots named `sp_daily`
+    and `sp_daily_dnBfYWJj`. DeleteSnapshot with the saved ID
+    `sp_daily_dnBfYWJj` deletes only the second. Its repeat, once the list
+    no longer shows it, answers OK, and `sp_daily` stays. DeleteSnapshot with
+    `sp_daily` then deletes the first ([question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name)). DeleteVolume of
     `vp_<name>` answers OK, and that volume is still on the appliance
     ([question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id)). A volume that an earlier release named `vs_` is
     answered the same way, and ListVolumes no longer shows it
@@ -4292,22 +4495,26 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
     call ends within its deadline and the `WaitDelay`, and neither `fsck`
     nor its checker is left running ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)). Only a read of the device's first 4 KiB that hangs may outlive
     the call ([question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)), and a command that waits in the kernel,
-    which no signal ends before its wait does; the step's stage reaches
-    neither. The same
+    which no signal ends before its wait does ([question 137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later)); the step's stage reaches
+    neither. The checker of a killed `fsck` stays in the process table as
+    a zombie, which runs nothing: the step does not count it as left
+    running ([question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later)). The same
     stage sent again ends with one session and one mount.
 28. **A stage or a publish repeated with another capability**
     ([bug_plugin_node_stage_or_publish_repeated_with_other_capability_answers_ok](#bug_plugin_node_stage_or_publish_repeated_with_other_capability_answers_ok),
     [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)). After a NodeStageVolume that succeeded, a second one with
-    another file system type answers AlreadyExists, and so does one with
-    SINGLE_NODE_READER_ONLY in place of SINGLE_NODE_WRITER. The mount
+    SINGLE_NODE_READER_ONLY in place of SINGLE_NODE_WRITER answers
+    AlreadyExists. A second one whose capability names another file system
+    type answers OK: the disk is mounted with the type that it holds
+    ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). The mount
     stays as it was. The same second stage with the same capability answers
     OK, and so does it for a capability whose mount flags hold `ro`, when
     the first stage's flags held `ro` too. After a
     NodePublishVolume that succeeded, a second one to the same target path
     with another `readonly` flag answers AlreadyExists, and an identical one
     answers OK. A new empty volume whose first NodeStageVolume has
-    SINGLE_NODE_READER_ONLY is formatted with the capability's type, or
-    ext4, mounted read-only, and answered OK ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). After its
+    SINGLE_NODE_READER_ONLY is formatted with the type of the volume
+    context, else the capability's, else ext4, mounted read-only, and answered OK ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). After its
     unstage, a stage with SINGLE_NODE_WRITER finds that file system and
     formats nothing, and so does a reader-only one.
 29. **A claim in decimal units**
@@ -4349,11 +4556,23 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
     second apart, and logs after each a Warn line that names that process
     by its PID and its command. It then logs out of the target, deletes its
     node records, and answers Internal, naming the path. Once the process
-    ends, the unstage that the kubelet sends again unmounts the path and
-    answers OK. With `--unmountattempts=2` the node tries twice. With two
+    ends, the unstage is sent again. If the logout took the device, the
+    retry names the path and leaves the mount in place, and once the lab
+    clears that mount, the next retry answers OK. If the mount can still be
+    identified, the retry unmounts it and answers OK. With `--unmountattempts=2` the node tries twice. With two
     mounts of the volume's device stacked at the path by hand, the unstage
     unmounts both, logs out and answers OK. The unit tests take a mounter
     that refuses every unmount, and one that holds two mounts at the path.
+
+    A retry for volume A runs against mounts of A and B at one path
+    ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)). With B alone, it answers OK and unmounts
+    nothing. With A above B, it unmounts A alone and answers OK, and a
+    repeat leaves B mounted and usable. In both cases the cleanup touches
+    only A's target, and B keeps its sessions and node records. With B
+    above A, it answers an error that names the path, and unmounts, logs
+    out and deletes nothing. So does it with a device that cannot be
+    identified. A unit test changes the visible mount from A to B after a
+    refused attempt, and no retry or forced unmount acts on B.
 33. **A target of another prefix whose name ends with the same hash**
     ([impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out), [question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)). From stage 5 on. A second target is made by hand on the
     appliance, named with another prefix, `:` and the hash of the ID of a
@@ -4371,17 +4590,14 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
 34. **Snapshots made by hand, and a clone's snapshot, deleted through the
     plugin**
     ([impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool), [impl_plugin_driver_delete_snapshot_judges_clones_by_their_form](#impl_plugin_driver_delete_snapshot_judges_clones_by_their_form), [question 127](#127-td_plugin_five_untested_answers_get_unit_tests_and_three_a_lab_step)). From stage 4 on, on a volume that the plugin made.
-    Three snapshots are made by hand on the appliance, through its REST API:
-    one named `hand-1`, one named `hand 2:a`, whose space and `:` the search
-    of the pool sends encoded in its query, and one whose name has more
-    than 128 bytes, within
-    the 255 characters that ZFS takes for the pool, the volume and the
-    snapshot together. For each, a VolumeSnapshot is bound to a
-    VolumeSnapshotContent made by hand with the deletion policy Delete and
-    the snapshot's ID: its name for the first two, `sx_` and the hash of its
-    name for the third ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). Once the VolumeSnapshot is
-    deleted, DeleteSnapshot answers OK, and the snapshot is gone from the
-    appliance. A clone of the volume made through the plugin leaves its
+    The lab makes snapshots named `hand-1` and `hand 2:a` on JovianDSS,
+    and binds a VolumeSnapshotContent with the deletion policy Delete to
+    each, by its exact name. The search encodes the space and the colon,
+    and DeleteSnapshot deletes the snapshot of that name. A snapshot with a
+    129-byte name, within the appliance's limit of a whole path, stays off
+    the list. Once the operator renames it on JovianDSS to `hand-short`, it
+    is imported by that name, and the delete of its VolumeSnapshot deletes
+    `hand-short` from the appliance. A clone of the volume made through the plugin leaves its
     intermediate snapshot. A VolumeSnapshot bound in the same way to that
     snapshot's ID, once deleted, gets FailedPrecondition, which names the
     clone, and the snapshot and the clone stay. The lab then sets that
@@ -4389,7 +4605,10 @@ items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7
     clone. The unit tests of the two items take the same cases.
 35. **A snapshot used, listed and deleted right after its create**
     ([impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool), [impl_plugin_ctrl_create_snapshot_checks_name_in_pool](#impl_plugin_ctrl_create_snapshot_checks_name_in_pool), questions [135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart) and [145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted)).
-    From stage 3 on. csi-sanity's test of CreateVolume "from an existing
+    From stage 4 on: the tests need the content source that CreateVolume
+    answers and the entry that ListSnapshots by ID answers, which stage 4
+    brings. In stage 3 the unit tests below show the search and its tries.
+    csi-sanity's test of CreateVolume "from an existing
     source snapshot" makes a snapshot and at once a volume from it
     (csi-test v5.6.0, `pkg/sanity/controller.go:471-506`). The lab runs it
     20 times in a row, and each run passes. Its test of DeleteSnapshot that
@@ -4438,7 +4657,8 @@ after release
 What these steps cannot reach: a node whose initiator name changes, a
 failover of the appliance during a call, a host that is not Talos, a pool
 that a Proxmox cluster also uses ([risk 14](#risks)): the lab works on `Pool-3`, a pool of
-its own ([question 101](#101-td_lab_plugin_works_on_pool_of_its_own)); a rollback to an
+its own ([question 101](#101-td_lab_plugin_works_on_pool_of_its_own)); a snapshot whose name ends in a space,
+which the plugin never makes, and which unit tests give the lists ([question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space)); a rollback to an
 earlier release ([risk 10](#risks)), and the NFS build. The later record
 on target access deals with a changed initiator name. No cycle of
 kub-testing can run the NFS build yet (TOOL10). When a step closes a gap and
@@ -4450,7 +4670,7 @@ implementation items cover them. So do the cases no step brings about: a
 CreateVolume stopped between its clone and its grow ([question 99](#99-td_plugin_ctrl_repeated_create_grows_volume_left_at_source_size)); an attach
 answered ResourceExists ([question 87](#87-td_plugin_driver_repeated_publish_of_attached_volume_answers_ok)), which the recordings show JovianDSS does
 not answer to a repeated attach; a request with no whole block in its
-range; a grow that fails after a clone, whose volume is deleted ([question 127](#127-td_plugin_five_untested_answers_get_unit_tests_and_three_a_lab_step)); a source whose block size differs from the configured one, or cannot be read; a device whose sysfs entry belongs to another volume; a file system turned read-only by itself; a retry after a change of `blocksize`; a
+range; a grow that fails after a clone, whose volume is deleted ([question 127](#127-td_plugin_five_untested_answers_get_unit_tests_and_three_a_lab_step)), and with it a source snapshot named in a volume's form ([question 139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume)); a source whose block size differs from the configured one, or cannot be read; a device whose sysfs entry belongs to another volume; a file system turned read-only by itself; a retry after a change of `blocksize`; a
 staging path that holds another device that exists, or a mount of major 0
 that is not the volume's; a session that came back under another device;
 the retry of a stage whose grow failed; a read of the device that hangs,
@@ -4469,254 +4689,7 @@ default.
 ### Open questions
 [Open_questions](#open-questions)
 
-Eight questions are open: 137 to 144. They come from the fourteenth review
-of readiness and its addendum ([Advice](#advice)); questions 135 and 136,
-from the same, are decided. So is question 145, on the calls sent before
-the pool's list shows a new snapshot. The numbers are kept,
-so that "question 75" means the same thing everywhere. The decided
-questions follow.
-
-- **137. A command that waits in the kernel outlives its call, and keeps
-  the volume's lock until it ends. Should the record take it as a second
-  thing that outlives a call, beside the read of [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)?**
-
-  Questions [60](#60-td_plugin_node_every_command_stops_with_its_call) and [129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group) decide that nothing of a call outlives
-  it: when its time is up, the node kills the process group of each
-  command, and none of its commands, nor their children, is left running.
-  [Question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag) took one thing out: the read of a device's first 4 KiB,
-  which Go cannot stop. A command can be a second. A process in
-  uninterruptible sleep, the state `D` that `ps` shows, waits in the
-  kernel on a device, and `SIGKILL` ends it only once that wait ends.
-  Examples are `umount` writing to a device whose iSCSI session is
-  recovering, `mount` replaying a journal, and `mkfs` flushing. Go's
-  `Wait` waits for the process, and the command's `WaitDelay` bounds only
-  the wait for its output. So the call answers only once the command
-  ends, past its deadline, and holds the volume's lock until then: a retry
-  answers Aborted. The commands item and [Testing](#testing) step 27 say so
-  since the fourteenth review
-  ([impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call); `review/2026-12-13-adr-0003-readiness-review-14.md`,
-  finding 9).
-
-  The question is open because the promise of questions 60 and 129, which
-  are decided, does not hold for such a command.
-
-  The choices:
-  - take it as a second exception, as question 113 took the read: name it
-    in the [Risks](#risks), and keep the call waiting for its command, so
-    that the lock holds until the command ends and a retry answers
-    Aborted;
-  - let the call stop waiting at its deadline and release the lock, and
-    leave the command to end on its own: a retry runs at once, and may
-    start a second command on the device while the first still runs, such
-    as a second `mount`.
-
-- **138. The commands that the node kills leave zombies, which nothing
-  reaps. Should the node pod reap them?**
-
-  A zombie is a process that has ended and whose exit status no process
-  has collected yet, which is called reaping it. It runs nothing, and
-  holds only an entry of the process table. A process whose parent ends
-  passes to process 1 of its namespace, which is expected to reap it. The
-  plugin is process 1 of its container: the image starts it in exec form
-  (`deploy/container/centos.Dockerfile:18`), and the node pod shares no
-  process namespace among its containers. When the node kills a command's
-  process group ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)), Go reaps the command. Its own children, such
-  as `fsck`'s checker or a subshell of the image's `iscsiadm` wrapper,
-  pass to the plugin, which never reaps them. The fourteenth review saw a
-  killed child stay a zombie (`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 9). Nothing is left running,
-  so the promise of question 129 holds, but the zombies add up with every
-  call that runs out of time. Whether a killed `iscsiadm` leaves its lock
-  behind was not checked.
-
-  The choices:
-  - set `shareProcessNamespace: true` on the node pod: the pod's pause
-    container becomes process 1 and reaps them, and the pod's containers
-    see each other's processes;
-  - start the plugin under a small init in the image, such as `tini`,
-    which reaps them: one program more in the image, and a new entrypoint;
-  - declare them among the [Risks](#risks): no work, and the zombies of a
-    node add up until its pod restarts.
-
-- **139. When a volume made from a snapshot fails to grow, CreateVolume
-  deletes the volume. Should that cleanup also delete the snapshot when
-  its name is in a volume's form?**
-
-  [Question 74](#74-td_plugin_ctrl_volume_that_fails_to_grow_deleted_and_error_answered) decides that CreateVolume deletes a volume that fails to
-  grow, so that a retry starts from nothing. The diff does so with the
-  driver's DeleteVolume
-  ([impl_plugin_ctrl_create_volume_answers_source_and_size](#impl_plugin_ctrl_create_volume_answers_source_and_size)). Since [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume),
-  DeleteVolume of a volume made from a snapshot also deletes that snapshot
-  when its name is in a volume's form: `v`, lower-case letters or none,
-  and `_`, whoever made it. Together the two delete a snapshot that no
-  call was asked to delete:
-  1. A VolumeSnapshotContent made by hand names the snapshot
-     `v_golden@v_base`, whose ID is `v_base` ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)).
-  2. A claim made from it asks for more than the snapshot holds, and the
-     grow of the new volume fails.
-  3. The cleanup deletes the new volume and, with it, `v_base`.
-  4. Every retry of the claim answers NotFound.
-
-  Neither question looked at the other. [Risk 28](#risks) names what
-  question 121 costs for DeleteVolume, not for this cleanup (`review/2026-12-13-adr-0003-readiness-review-14.md`,
-  finding 4).
-
-  The choices:
-  - when the source is a snapshot, the cleanup deletes the new volume
-    alone, and leaves the snapshot; when the source is a volume, the
-    intermediate snapshot that the clone step made goes with it, as now;
-  - keep the cleanup as it is, and add the case to risk 28 and to the
-    create item: no work, and a failed grow can lose a snapshot named in a
-    volume's form.
-
-- **140. JovianDSS makes and lists a snapshot whose name ends in a space,
-  but cannot read or delete it by that name. What should the calls answer
-  for one?**
-
-  [Question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules) takes a space among the characters of a snapshot's
-  name. JovianDSS makes a snapshot whose name ends in a space, and lists
-  it. A read or a delete by that name answers 500 with errno 1, "not
-  found in this collection", and a delete of its volume removes it
-  (jdss-rest-api-spec, `empirical/hurl/notes/fields/datasets.md:586-588`,
-  `fields/zvols.md:443-444`). The plugin lists such a snapshot with its
-  name as its ID, and its search finds it. The REST module reads the
-  refusal as an object that does not exist
-  (`pkg/rest/error_catalogue.go:695`). So:
-  - DeleteSnapshot answers OK, and the snapshot stays;
-  - CreateVolume from it fails on every retry;
-  - DeleteVolume of a volume made from it takes it as gone, when its name
-    is in a volume's form ([question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume)).
-
-  The twelfth review named the case (finding 5), and question 122 did not
-  carry it (`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 5).
-
-  The choices:
-  - the calls that act on a snapshot answer FailedPrecondition, and name
-    the appliance's limit, when its name ends in a space: the CO sees the
-    call fail, and the snapshot stays until a person removes it;
-  - declare the case under [risk 14](#risks), among the snapshots that
-    others make: no work, and DeleteSnapshot answers OK for a snapshot
-    that stays.
-
-- **141. A disk that holds one supported file system, staged with a
-  capability that names another type or none, never mounts. Should the
-  stage mount the disk's own type, or refuse the difference?**
-
-  [Question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs) supports ext3, ext4 and xfs, and the stage refuses a disk
-  that holds another type (stage 5, step 3.4). Its reading says that a
-  volume made from a source keeps its source's file system, whatever its
-  capability names. The mount library mounts with the capability's type,
-  or with ext4 when the capability names none. When the disk holds another
-  type, it logs a warning and mounts anyway (k8s.io/mount-utils v0.30.0,
-  `mount_linux.go:545-548`, `:585-588`, `:600-602`). So an xfs volume
-  made from a snapshot, staged under a storage class that names no type,
-  is mounted as ext4. It fails on every retry, with a `fsck` and a logout
-  each time. The option `nouuid`, which [question 106](#106-td_plugin_node_xfs_mounted_with_nouuid) gives an XFS file system,
-  is chosen by the capability's type too (step 3.4), and is missed in the
-  same case (`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 7).
-
-  The choices:
-  - mount the disk with the type that it holds, as `blkid` reports it,
-    whatever the capability names, and give `nouuid` to every xfs disk: a
-    volume made from a source stages with its source's type;
-  - answer FailedPrecondition, and name both types, when the disk's type
-    differs from the capability's, or from ext4 for a capability that
-    names none; ext3 under a capability of ext4 may stay allowed, since
-    ext4 mounts it: the claim gets the type it names, and a volume made
-    from an xfs source needs a storage class that names xfs.
-
-- **142. On a pool whose snapshots do not fit in one reply, risk 27
-  answers Internal where the specification asks for OK. Is that a ninth
-  departure from a MUST?**
-
-  A call with a snapshot ID `sx_` and a hash that no snapshot has as its
-  name reads every snapshot of the pool in one reply. The REST module
-  reads no reply larger than its setting `maxreplysize`, 1 MiB by default,
-  which the list passes at about 6,000 snapshots, and the call then
-  answers Internal ([risk 27](#risks)). Among such calls is a
-  DeleteSnapshot of a snapshot that is already gone, which the
-  specification says MUST answer OK
-  ([rule_csi_delete_of_missing_object_answers_ok](#rule_csi_delete_of_missing_object_answers_ok)), and a CreateVolume from it, which
-  should answer NotFound. [Question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared) counts eight departures in the
-  Decision and the Consequences, and [What "compliant" means](#what-compliant-means) lists
-  eight, without this one (`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 10).
-
-  The question is open because counting it changes the count that
-  question 130 decided.
-
-  The choices:
-  - count it as a ninth departure, which holds only on a pool whose
-    snapshots pass `maxreplysize`: the Decision, the Consequences and What
-    "compliant" means say nine;
-  - say in What "compliant" means why it is not a departure: the plugin
-    cannot tell that the snapshot is gone when it cannot read the list,
-    and answers an error that the CO retries, as for an appliance that
-    does not answer; the count stays eight.
-
-- **143. A DeleteSnapshot of an ID that two snapshots share, when the CO
-  repeats it, deletes the second snapshot too. Should DeleteSnapshot
-  refuse such an ID, or should the record declare the repeat?**
-
-  Since [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name), a snapshot's ID is its name alone, so `v_a@daily` and
-  `v_b@daily` share the ID `daily`. A call with that ID acts on the first
-  snapshot that the search returns. CreateSnapshot refuses a name that
-  another volume has, so only snapshots that the plugin did not make can
-  share an ID: the disks of one Proxmox virtual machine, or those of any
-  tool that gives the snapshots of several volumes one name. The plugin
-  makes such a pair itself only when the second create comes before the
-  pool's list shows the first ([risk 34](#risks), [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted)). Kubernetes
-  sends a DeleteSnapshot of such an ID only for a VolumeSnapshotContent
-  made by hand. Then:
-  1. The VolumeSnapshotContent names the ID `daily`, with the deletion
-     policy Delete, and its VolumeSnapshot is deleted.
-  2. DeleteSnapshot finds `v_a@daily` first, and deletes it.
-  3. The CO does not get the answer: the call ran out of time, or the
-     sidecar restarted.
-  4. The CO sends the same DeleteSnapshot again. The search now returns
-     `v_b@daily`, and the call deletes it and answers OK.
-
-  Each repeat deletes one more snapshot of that name. A repeated call
-  should find its work done and answer as the first did
-  ([rule_csi_repeated_call_answers_as_the_first](#rule_csi_repeated_call_answers_as_the_first)). [Question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check) was answered
-  with "plugin makes sure that only one name of snapshot is present",
-  which since questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and 118 does not hold for the snapshots
-  that the plugin did not make. Neither question 118 nor [risk 14](#risks)
-  says what a repeat does (`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, A1).
-
-  The question is open because either answer changes what questions 53
-  and 118 decided, or what they declare.
-
-  The choices:
-  - DeleteSnapshot answers FailedPrecondition, names the volumes and
-    deletes nothing, when the search returns more than one snapshot of
-    the build's kind with that ID: the first choice of question 53, for
-    DeleteSnapshot alone; it costs no request, since the one reply holds
-    every match, and such snapshots are then deleted on the appliance;
-  - add the repeat to risk 14 and to What "compliant" means, as part of
-    the departure of a shared ID: no work, and a repeat can delete a
-    snapshot that no call asked to delete.
-
-- **144. Should the search for a snapshot be anchored at both ends,
-  `^name$`, so that it returns only the snapshots of that name?**
-
-  JovianDSS reads the parameter `search` as a regular expression that
-  ignores case ([question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)). A search for `daily` returns every snapshot
-  whose name holds `daily`, and the reply grows with them
-  ([risk 27](#risks)). The recordings show that `search` takes `^`:
-  `^hurltest` matched all 500 names of a probe. They add that `^name$` is
-  not tested yet (jdss-rest-api-spec,
-  `empirical/jdss1/v4/typespec/pools/+poolname+/snapshots/GET.tsp:126-130`).
-  A search for `^name$`, with each `.` of the name escaped, would return
-  only the snapshots of that name, whatever their case.
-
-  The question is open until a probe, which the owner of
-  jdss-rest-api-spec runs, shows that JovianDSS takes `$` there. (`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, nit 4).
-
-  The choices:
-  - once the probe shows that it works, search for `^name$` with each `.`
-    escaped: the reply holds only the snapshots of that name, and a short
-    name no longer makes it large;
-  - keep the search as it is: the plugin compares each entry with the
-    name, and the reply for a short name stays large.
+No question is open. Questions 135 to 148 have decisions below. The review history is in [Advice](#advice).
 
 ### Tactical decisions
 [Tactical_decisions](#tactical-decisions)
@@ -8487,6 +8460,535 @@ questions [60](#60-td_plugin_node_every_command_stops_with_its_call), [67](#67-t
 
 Code: `pkg/node/iscsi_stage.go:101-122` (the loop over the addresses)
 
+#### 137 `td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later`
+
+**Question**
+A command that is stuck inside the kernel cannot be stopped, so its call answers late and keeps the volume locked. Should the record accept that, or should the call stop waiting for the command?
+
+What the record promises. Questions [60](#60-td_plugin_node_every_command_stops_with_its_call) and [129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group) decide that nothing of a
+node call runs on after the call. When the time of a call is up, the
+node kills every command that the call started, and the children of
+each command. To kill means here to send the signal `SIGKILL`, which a
+process cannot refuse. [Question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag) allows one exception: the read of a
+device's first 4 KiB, which Go cannot stop.
+
+What does not fit. Linux does not end a killed process while that
+process waits inside the kernel for a device. `ps` shows such a process
+in the state `D`, "uninterruptible sleep". It ends only when that wait
+ends. Three commands of the node can wait this way:
+- `umount`, which writes the last data to a device whose iSCSI session
+  is lost and is being recovered;
+- `mount`, which replays the journal of a file system;
+- `mkfs`, which writes out the file system that it has made.
+
+What happens then:
+1. NodeUnstageVolume runs `umount`. The session to the appliance is
+   lost, and `umount` waits in the kernel for the device.
+2. The time of the call is up, and the node kills `umount`. It does not
+   end.
+3. The node waits until the command has ended, since Go's `Wait`
+   returns only then. The setting `WaitDelay` of a command limits the
+   wait for its output alone. So the call does not answer at its
+   deadline, and it keeps the lock of the volume.
+4. The CO has stopped waiting, and sends the call again. The volume is
+   locked, so the retry answers Aborted, and so does each later one.
+5. The wait in the kernel ends when the session is back, or when
+   open-iscsi gives the session up, after its `replacement_timeout`,
+   120 s by default. `umount` ends, the first call answers, and the
+   next retry takes the lock.
+
+So a command runs on after the time of its call, which questions 60 and
+129 say does not happen. The commands item and [Testing](#testing) step 27 describe
+these steps since the fourteenth review
+([impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call); `review/2026-12-13-adr-0003-readiness-review-14.md`,
+finding 9). The question is whether the record accepts them.
+
+**Choices**
+
+- accept it as a second exception, beside the read of question 113. The
+  call keeps waiting for its command, and keeps the lock, as in the
+  steps above, and the [Risks](#risks) name the case. Cost: the call
+  answers late, and its retries answer Aborted until the command ends.
+  Gain: two commands never work on one device at the same time;
+- stop waiting at the deadline. The call answers when its time is up,
+  releases the lock, and leaves the command to end by itself, as the
+  stage leaves the read of question 113. Cost: a retry runs at once, and
+  can start a second command on the device while the first still runs,
+  such as a second `mount`. Gain: the call answers on time.
+
+**Decision**
+Neither choice is taken. The case is an unsolved issue, and is addressed
+later. Until then the node does what the commands item has: the call
+keeps waiting for its command and keeps the lock of the volume, and a
+retry answers Aborted. The promise of questions 60 and 129 does not hold
+for such a command. The record does not take the case as an accepted
+exception: risk 35 names it as an issue that is open, and kub-testing T32
+keeps it.
+
+**Original decision**
+> please mark both 137 and 138 as unsolved issues that have to be addresed later
+
+**Decided by**
+the user, on a choice of their own, in one answer for this question and
+question 138. The author reads two things into the answer:
+
+- "Unsolved": no choice is taken, and no code is added for the case. The
+  node then waits for its command, since Go's `Wait` returns only when
+  the command has ended.
+- "Addressed later": outside this document. kub-testing T32 keeps the
+  issue, with the two choices. The user did not say whether a record of
+  its own decides it.
+
+**References**
+questions [60](#60-td_plugin_node_every_command_stops_with_its_call), [113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag) and [129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group); [impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call); [Risks](#risks), risk 35; [Testing](#testing) step 27; kub-testing `ISSUES.md` T32; `review/2026-12-13-adr-0003-readiness-review-14.md`, finding 9
+
+Code: the diff of [impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call) (`command`, `WaitDelay`)
+
+#### 138 `td_plugin_node_zombies_of_killed_commands_left_for_later`
+
+**Question**
+Each time the node kills a command that has children, a dead process stays behind until the pod restarts. Should something clear such processes away?
+
+The terms. A process that has ended stays in the system's table of
+processes until its parent reads its exit status. Until then it is
+called a zombie, and to read the status is to reap it. A zombie runs
+nothing and holds no memory: it holds one entry of the table. A process
+namespace is a set of processes that see each other and no others, and
+Linux numbers them from 1 within it. Kubernetes gives each container
+of a pod a process namespace of its own, unless the pod asks for one
+that its containers share. When a parent ends before its children,
+they pass to process 1 of their process namespace, the first process
+started there, which is expected to reap them.
+
+Where the plugin stands. The plugin is process 1 of its container. The
+image starts it directly (`deploy/container/centos.Dockerfile:18`), and
+the node pod shares no process namespace, neither among its containers
+nor with the host. The plugin reaps the commands that it starts. It
+never reaps a process that passes to it.
+
+What happens:
+1. NodeStageVolume runs `fsck`, and `fsck` starts the checker of the
+   file system as its child.
+2. The time of the call is up. The node kills the process group of the
+   command, which is `fsck` and its checker together
+   ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)).
+3. The plugin reaps `fsck`, which it started.
+4. The checker has lost its parent, and passes to the plugin. Nothing
+   reaps it, and it stays a zombie until the plugin's container
+   restarts.
+
+A command that ends in time leaves none, since `fsck` reaps its own
+checker. So one zombie stays for each child of a command that the node
+kills, and they add up over the life of the pod. Nothing is left
+running, so the promise of question 129 holds. The fourteenth review saw
+a killed child stay a zombie (`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 9). Whether an `iscsiadm` that is killed leaves its lock behind
+was not checked.
+
+**Choices**
+
+- set `shareProcessNamespace: true` on the node pod. Its containers
+  then share one process namespace. Process 1 of it is the pause
+  container, a small program that Kubernetes starts first in every
+  pod, and which reaps the processes that pass to it. The plugin is
+  then an ordinary process there. Cost: one line in the node
+  manifests, and the containers of the pod see each other's processes;
+- start the plugin under a small init program in the image, such as
+  `tini`, which becomes process 1 and reaps them. Cost: one program
+  more in the image, and a new entrypoint;
+- declare the zombies among the [Risks](#risks). Cost: no work, and
+  the zombies of a node add up until its pod restarts.
+
+**Decision**
+None of the three is taken. The zombies are an unsolved issue, and are
+addressed later. Until then nothing reaps the children of a command that
+the node kills, and they add up until the node pod restarts. The node
+manifests and the image stay as they are. The record does not take the
+zombies as an accepted risk: risk 36 names them as an issue that is open,
+and kub-testing T33 keeps it.
+
+**Original decision**
+> please mark both 137 and 138 as unsolved issues that have to be addresed later
+
+**Decided by**
+the user, in the answer that also decides question 137, on a choice of
+their own. The author reads two things into the answer:
+
+- "Unsolved": no choice is taken. The pod shares no process namespace,
+  and the image gets no init program.
+- "Addressed later": outside this document. kub-testing T33 keeps the
+  issue, with the three choices and the check of `iscsiadm`'s lock that
+  was not made.
+
+**References**
+[question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group); [impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call); [Risks](#risks), risk 36; [Testing](#testing) step 27; kub-testing `ISSUES.md` T33; `review/2026-12-13-adr-0003-readiness-review-14.md`, finding 9
+
+Code: `deploy/container/centos.Dockerfile:18` (the entrypoint); `deploy/joviandss/iscsi/joviandss-csi-node.yaml` (the node pod)
+
+#### 139 `td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume`
+
+**Question**
+When a volume made from a snapshot fails to grow, CreateVolume deletes the volume. Should that cleanup also delete the snapshot when its name is in a volume's form?
+
+[Question 74](#74-td_plugin_ctrl_volume_that_fails_to_grow_deleted_and_error_answered) decides that CreateVolume deletes a volume that fails to
+grow, so that a retry starts from nothing. The diff does so with the
+driver's DeleteVolume
+([impl_plugin_ctrl_create_volume_answers_source_and_size](#impl_plugin_ctrl_create_volume_answers_source_and_size)). Since [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume),
+DeleteVolume of a volume made from a snapshot also deletes that snapshot
+when its name is in a volume's form: `v`, lower-case letters or none,
+and `_`, whoever made it. Together the two delete a snapshot that no
+call was asked to delete:
+
+1. A VolumeSnapshotContent made by hand names the snapshot
+   `v_golden@v_base`, whose ID is `v_base` ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)).
+2. A claim made from it asks for more than the snapshot holds, and the
+   grow of the new volume fails.
+3. The cleanup deletes the new volume and, with it, `v_base`.
+4. Every retry of the claim answers NotFound.
+
+Neither question looked at the other. Risk 28 named what question 121
+costs for DeleteVolume, not for this cleanup
+(`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 4).
+
+**Choices**
+
+- when the source is a snapshot, the cleanup deletes the new volume
+  alone, and leaves the snapshot; when the source is a volume, the
+  intermediate snapshot that the clone step made goes with it, as now;
+- keep the cleanup as it is, and add the case to risk 28 and to the
+  create item: no work, and a failed grow can lose a snapshot named in a
+  volume's form.
+
+**Decision**
+The cleanup stays as it is. It deletes the new volume with the driver's
+DeleteVolume. When the volume was made from a snapshot whose name is in a
+volume's form, that snapshot goes with it. Such a snapshot is taken for
+the intermediate snapshot of a volume, and not for a snapshot of its own.
+It is removed when its clone is deleted, whatever deletes the clone. When
+other volumes were made from the snapshot, JovianDSS refuses its delete,
+and it stays, as question 121 has it. A source snapshot of another name
+stays. The call answers the error of the grow in each case.
+
+**Original decision**
+> 139 if source snapshots is of 'v...' type, means not a snapshot but intermediate for volume --- yes, remove it on clone deletion
+
+**Decided by**
+the user, on the second choice. The author reads three things into the
+answer:
+
+- "Of 'v...' type": a name in a volume's form, `v`, lower-case letters or
+  none, and `_`, as question 121 reads "starting with 'v' (vx_ or vh_ or
+  other)".
+- "Not a snapshot but intermediate for volume": a snapshot of such a name
+  is the step between a volume and its clone, whoever made it. The plugin
+  gives the snapshots of CreateSnapshot the forms `s_`, `sh_` and `sx_`,
+  so none of them has such a name.
+- "Remove it on clone deletion": the cleanup of a failed grow deletes a
+  clone, and is treated as any other delete of one. The case of the
+  question stays, and is accepted: `v_base` goes at step 3, and every
+  retry of the claim answers NotFound. Risk 28 and the create item name
+  it.
+
+**References**
+questions [74](#74-td_plugin_ctrl_volume_that_fails_to_grow_deleted_and_error_answered), [97](#97-td_plugin_driver_clone_intermediate_snapshot_deleted_with_clone), [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume); [impl_plugin_ctrl_create_volume_answers_source_and_size](#impl_plugin_ctrl_create_volume_answers_source_and_size); [impl_plugin_driver_delete_volume_removes_its_intermediate_snapshot](#impl_plugin_driver_delete_volume_removes_its_intermediate_snapshot); [Risks](#risks), risk 28; `review/2026-12-13-adr-0003-readiness-review-14.md`, finding 4
+
+Code: `pkg/driver/iscsi_driver.go:250-308` (`deleteLUN`)
+
+#### 140 `td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space`
+
+**Question**
+JovianDSS makes and lists a snapshot whose name ends in a space, but cannot read or delete it by that name. What should the calls answer for one?
+
+The plugin never makes such a snapshot. It names a snapshot `s_` and
+the CSI name only when that name holds letters, digits, `_` and `-`.
+Any other name gets the form `sh_` or `sx_`, and neither ends in a space
+(Table 16). So a snapshot whose name ends in a space is made on
+JovianDSS itself, by a person or another tool. The probe of the
+recordings made one through the REST API. When the question was asked,
+ListSnapshots listed every snapshot of the pool, each under its name as
+its ID (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)), so the plugin gave such a snapshot an ID. Kubernetes names such an
+ID only in a VolumeSnapshotContent made by hand.
+
+[Question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules) takes a space among the characters of a snapshot's
+name. JovianDSS makes a snapshot whose name ends in a space, and lists
+it. A read or a delete by that name answers 500 with errno 1, "not
+found in this collection", and a delete of its volume removes it
+(jdss-rest-api-spec, `empirical/hurl/notes/fields/datasets.md:586-588`,
+`fields/zvols.md:443-444`). The search of the plugin finds such a
+snapshot. The REST module reads the refusal as an object that does not
+exist (`pkg/rest/error_catalogue.go:695`). So:
+
+- DeleteSnapshot answers OK, and the snapshot stays;
+- CreateVolume from it fails on every retry;
+- DeleteVolume of a volume made from it takes it as gone, when its name
+  is in a volume's form ([question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume)).
+
+The twelfth review named the case (finding 5), and question 122 did not
+carry it (`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 5).
+
+**Choices**
+
+- the calls that act on a snapshot answer FailedPrecondition, and name
+  the appliance's limit, when its name ends in a space: the CO sees the
+  call fail, and the snapshot stays until a person removes it;
+- declare the case under risk 14, among the snapshots that others make:
+  no work, and DeleteSnapshot answers OK for a snapshot that stays.
+
+**Decision**
+The case is declared under risk 14, and ListSnapshots leaves such a
+snapshot out. No form of ListSnapshots answers a snapshot whose name ends
+in a space: not the list without a filter, not the list of a source
+volume, and not the request with its ID, which answers an empty list. So
+the plugin gives no ID for such a snapshot. Question 115 holds for every
+other snapshot. The other calls keep their answers: a call that names
+such an ID all the same, from a VolumeSnapshotContent made by hand, gets
+the three answers of the question. kub-testing T30 keeps the case for a
+later look.
+
+**Original decision**
+> 140 declare under risk 14, currently plugin will ignore it on snapshot listing
+> add to issues for later considerations
+
+**Decided by**
+the user, on the second choice, with an addition of their own. The author
+asked what "ignore it on snapshot listing" means, and gave three readings:
+ListSnapshots leaves the snapshot out; every call takes its ID as one the
+plugin cannot have made; nothing in the plugin changes. The user chose the
+first. The author reads three things into the answer:
+
+- "On snapshot listing": every form of ListSnapshots, the request with a
+  snapshot ID among them. A list that answered the snapshot by its ID,
+  and left it out otherwise, would answer two ways for one snapshot.
+- "Currently": for the time being. "Add to issues for later
+  considerations" is kub-testing T30, which keeps what the other calls
+  answer for a later look.
+- Leaving a snapshot out departs from the words "all snapshots on the
+  storage system" of [rule_csi_list_snapshots_returns_every_snapshot](#rule_csi_list_snapshots_returns_every_snapshot). The author does not count it among the eight
+  departures of [What "compliant" means](#what-compliant-means). The same rule asks for an ID that the other
+  calls read, and JovianDSS reads no such snapshot by its name, so the
+  rule cannot be met for it either way. That section says so.
+
+**References**
+questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool), [118](#118-td_plugin_driver_every_snapshot_id_is_its_name), [121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume) and [122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules); [Risks](#risks), risk 14; [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name); [impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot](#impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot); [rule_csi_list_snapshots_returns_every_snapshot](#rule_csi_list_snapshots_returns_every_snapshot); [What "compliant" means](#what-compliant-means); [Testing](#testing), what the steps cannot reach; kub-testing `ISSUES.md` T30; jdss-rest-api-spec, `empirical/hurl/notes/fields/datasets.md:586-588`, `fields/zvols.md:443-444`; `review/2026-12-10-adr-0003-readiness-review-12.md`, finding 5; `review/2026-12-13-adr-0003-readiness-review-14.md`, finding 5
+
+Code: `pkg/driver/iscsi_driver.go:373`, `:399`, `pkg/driver/nfs_driver.go:453`, `:480` (the filters of the lists); `pkg/controller/controllerplugin.go:825-848` (ListSnapshots with a snapshot ID); `pkg/rest/error_catalogue.go:695`
+
+#### 141 `td_plugin_node_stage_mounts_disk_with_file_system_it_holds`
+
+**Question**
+A disk that holds one supported file system, staged with a capability that names another type or none, never mounts. Should the stage mount the disk's own type, or refuse the difference?
+
+[Question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs) supports ext3, ext4 and xfs, and the stage refuses a disk
+that holds another type (stage 5, step 3.4). Its reading says that a
+volume made from a source keeps its source's file system, whatever its
+capability names. The mount library mounts with the capability's type,
+or with ext4 when the capability names none. When the disk holds another
+type, it logs a warning and mounts anyway (k8s.io/mount-utils v0.30.0, `mount_linux.go:545-548`, `:585-588`, `:600-602`). So an xfs volume
+made from a snapshot, staged under a storage class that names no type,
+was mounted as ext4. It failed on every retry, with a `fsck` and a logout
+each time. The option `nouuid`, which [question 106](#106-td_plugin_node_xfs_mounted_with_nouuid) gives an XFS file system,
+was chosen by the capability's type too (step 3.4), and was missed in the
+same case (`review/2026-12-13-adr-0003-readiness-review-14.md`, finding 7).
+
+**Choices**
+
+- mount the disk with the type that it holds, as `blkid` reports it,
+  whatever the capability names, and give `nouuid` to every xfs disk: a
+  volume made from a source stages with its source's type;
+- answer FailedPrecondition, and name both types, when the disk's type
+  differs from the capability's, or from ext4 for a capability that
+  names none; ext3 under a capability of ext4 may stay allowed, since
+  ext4 mounts it: the claim gets the type it names, and a volume made
+  from an xfs source needs a storage class that names xfs.
+
+**Decision**
+NodeStageVolume mounts a disk that holds a file system with the type that
+it holds, whatever type the capability names. It reads that type before
+the mount, as it does to refuse a type other than ext3, ext4 and xfs, and
+hands it to the mount library. It mounts with the option `nouuid` when
+that type is xfs. The capability's type, or ext4 where it names none, is
+the type with which an empty disk is formatted, and nothing more. A
+repeated stage no longer compares the file system type of the mount with
+the capability's: a stage whose capability names another type answers as
+the first did.
+
+**Original decision**
+> 141 - mount with fs it has
+
+**Decided by**
+the user, on the first choice. The author reads three things into the
+answer:
+
+- "The fs it has" is one of ext3, ext4 and xfs. A disk that holds
+  another type is still refused, as question 125 has it, and an empty
+  disk is still formatted with the capability's type.
+- The comparison of a repeated stage cannot keep the type. The first
+  stage of an xfs disk under a capability of ext4 mounts xfs and answers
+  OK, and the kubelet sends the same request again after a restart. A
+  comparison of the mount's type with the capability's would answer
+  AlreadyExists to that repeat. The node cannot tell such a repeat from
+  one that names another type than the first stage did. So the type
+  joins what the node does not compare, in the departure of
+  [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists), and the count of the departures stays.
+- ext3 under a capability of ext4 is mounted as ext3, the type that the
+  disk holds.
+
+**References**
+questions [78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists), [106](#106-td_plugin_node_xfs_mounted_with_nouuid), [125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs) and [131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only); [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts); [impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only); [rule_csi_stage_or_publish_repeated_with_other_capability_answers_already_exists](#rule_csi_stage_or_publish_repeated_with_other_capability_answers_already_exists); [What "compliant" means](#what-compliant-means); [Testing](#testing) steps 4 and 28; k8s.io/mount-utils v0.30.0, `mount_linux.go:545-548`, `:585-588`, `:600-602`; `review/2026-12-13-adr-0003-readiness-review-14.md`, finding 7
+
+Code: `pkg/node/host.go:90-125` (`FormatMountVolume`); the diff of [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts) (`checkDiskFileSystem`, `compareStagedMount`)
+
+#### 142 `td_plugin_driver_existing_objects_addressed_by_exact_name`
+
+**Question**
+Should a missing hash-form ID make the controller read every snapshot in the pool, even when that reply would exceed `maxreplysize`?
+
+**Choices**
+
+- Look up hashes of long appliance names by reading the whole pool, as question 118 proposed. A retry of a successful DeleteSnapshot could then return Internal solely because the pool is large.
+- Use only the exact name on JovianDSS. The operator renames an object whose existing name exceeds the 128-byte ID limit before addressing it through CSI.
+
+**Decision**
+Use the exact appliance name. A snapshot ID `sx_<hash>` refers to a snapshot physically named `sx_<hash>`. A source volume ID `vx_<hash>` refers to a volume physically named `vx_<hash>`. These forms are still valid names for the plugin to assign **when it creates** an object under question 116. An existing object's name is never hashed to give it another handle.
+
+ListSnapshots returns the physical snapshot and volume names in `snapshot_id` and `source_volume_id`. It omits entries when either required ID would exceed 128 bytes. The operator renames the affected object on JovianDSS outside the plugin. A missing literal name ends the lookup with the usual result for that RPC, after any retries of the same name. The whole-pool fallback is removed, so the proposed ninth departure for a repeated delete does not arise. A failed name search still returns its error.
+
+**Original decision**
+> if csi snapshot id have id of sx_<hash> this means that joviandss should have volume with such name
+> if joviandss volume have specific name and kubernetes user wants to use, he have to address it by exact name
+> if user created volume whos name length is longer then 128 symbols and can't be addressed by csi -- user will have to rename volume himselve
+> this operation lies beyond capabilities of csi plugin
+
+**Decided by**
+The user. The 128-byte limit follows [question 24](#24-td_plugin_driver_snapshot_id_within_128_bytes). This decision supersedes the alternate IDs and fallback searches in questions 115, 116 and 118, and the references to that fallback in questions 135 and 145. The retry counts and the trailing-space rule of question 140 still apply.
+
+**References**
+[Snapshot IDs](#impl_plugin_driver_snapshot_id_is_its_name), [lookup by name](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool), [risk 27](#risks), and [Testing](#testing) steps 2, 25 and 34.
+
+#### 143 `td_plugin_ctrl_repeated_delete_snapshot_of_shared_id_deletes_next_one_declared`
+
+**Question**
+A DeleteSnapshot of an ID that two snapshots share, when the CO repeats it, deletes the second snapshot too. Should DeleteSnapshot refuse such an ID, or should the record declare the repeat?
+
+Since [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name), a snapshot's ID is its name alone, so `v_a@daily` and
+`v_b@daily` share the ID `daily`. A call with that ID acts on the first
+snapshot that the search returns. CreateSnapshot refuses a name that
+another volume has, so only snapshots that the plugin did not make can
+share an ID: the disks of one Proxmox virtual machine, or those of any
+tool that gives the snapshots of several volumes one name. The plugin
+makes such a pair itself only when the second create comes before the
+pool's list shows the first (risk 34, [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted)). Kubernetes
+sends a DeleteSnapshot of such an ID only for a VolumeSnapshotContent
+made by hand. Then:
+
+1. The VolumeSnapshotContent names the ID `daily`, with the deletion
+   policy Delete, and its VolumeSnapshot is deleted.
+2. DeleteSnapshot finds `v_a@daily` first, and deletes it.
+3. The CO does not get the answer: the call ran out of time, or the
+   sidecar restarted.
+4. The CO sends the same DeleteSnapshot again. The search now returns
+   `v_b@daily`, and the call deletes it and answers OK.
+
+Each repeat deletes one more snapshot of that name. A repeated call
+should find its work done and answer as the first did
+([rule_csi_repeated_call_answers_as_the_first](#rule_csi_repeated_call_answers_as_the_first)). [Question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check) was answered
+with "plugin makes sure that only one name of snapshot is present",
+which since questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and 118 does not hold for the snapshots
+that the plugin did not make. Neither question 118 nor risk 14 said what
+a repeat does (`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, A1).
+
+**Choices**
+
+- DeleteSnapshot answers FailedPrecondition, names the volumes and
+  deletes nothing, when the search returns more than one snapshot of
+  the build's kind with that ID: the first choice of question 53, for
+  DeleteSnapshot alone; it costs no request, since the one reply holds
+  every match, and such snapshots are then deleted on the appliance;
+- add the repeat to risk 14 and to What "compliant" means, as part of
+  the departure of a shared ID: no work, and a repeat can delete a
+  snapshot that no call asked to delete.
+
+**Decision**
+DeleteSnapshot does not refuse an ID that several snapshots share. It
+deletes the first snapshot that the search returns, as questions 53 and
+118 have it. A repeat of the call finds the next snapshot of that name,
+and deletes it too. Risk 14 and What "compliant" means declare the
+repeat, as part of the departure of a shared ID. No code changes.
+
+**Original decision**
+> 143 - delete the second snapshot too
+
+**Decided by**
+the user, on the second choice. The author reads two things into the
+answer:
+
+- "Delete the second snapshot too" takes the words of the question: the
+  repeat deletes the second snapshot, and that is accepted. One call does
+  not delete every snapshot of the name: each call deletes one.
+- Only DeleteSnapshot is meant. A CreateVolume or a ListSnapshots with
+  such an ID keeps acting on the first snapshot that the search returns.
+
+**References**
+questions [53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check), [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool), [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted); [Risks](#risks), risks 14 and 34; [impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool); [rule_csi_repeated_call_answers_as_the_first](#rule_csi_repeated_call_answers_as_the_first); [What "compliant" means](#what-compliant-means); `review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, A1
+
+Code: `pkg/controller/controllerplugin.go:757-762` (DeleteSnapshot)
+
+#### 144 `td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept`
+
+**Question**
+Should the search for a snapshot be anchored at both ends, `^name$`, so that it returns only the snapshots of that name?
+
+JovianDSS reads the parameter `search` as a regular expression that
+ignores case ([question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)). A search for `daily` returns every snapshot
+whose name holds `daily`, and the reply grows with them (risk 27). The
+recordings show that `search` takes `^`: `^hurltest` matched all 500
+names of a probe. They add that `^name$` is not tested yet
+(jdss-rest-api-spec, `empirical/jdss1/v4/typespec/pools/+poolname+/snapshots/GET.tsp:126-130`).
+A search for `^name$`, with each `.` of the name escaped, would return
+only the snapshots of that name, whatever their case.
+
+The question was open until a probe, which the owner of
+jdss-rest-api-spec runs, shows that JovianDSS takes `$` there
+(`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, nit 4).
+
+**Choices**
+
+- once the probe shows that it works, search for `^name$` with each `.`
+  escaped: the reply holds only the snapshots of that name, and a short
+  name no longer makes it large;
+- keep the search as it is: the plugin compares each entry with the
+  name, and the reply for a short name stays large.
+
+**Decision**
+Yes, when JovianDSS takes it. Once the recordings of jdss-rest-api-spec
+show that the search of the pool's snapshots takes `^name$`, the plugin
+sends that search, with each `.` of the name escaped. Until they show
+it, and when they show that JovianDSS does not take it, the plugin sends
+the name as it is. In every case the plugin compares the name of each
+entry of the reply with the name asked for, exactly, and acts only on an
+entry that is equal. kub-testing T31 keeps the probe.
+
+**Original decision**
+> 144 -- yes, if joviandss rest api allows it
+> in any case strict comparison on the side of the plugin is required
+
+**Decided by**
+the user, on the first choice, with a condition of their own. The author
+reads two things into the answer:
+
+- "If joviandss rest api allows it": the recordings decide, when the item
+  is coded, and not the plugin while it runs. An anchored search that
+  JovianDSS did not take would return nothing, and the plugin could not
+  tell that from a snapshot that does not exist.
+- "Strict comparison": the name of an entry equals the name asked for
+  byte for byte, with its case. `SnapshotByID` and the name check of
+  CreateSnapshot compare so already, and Testing step 22 checks it. The
+  anchor only makes the reply smaller.
+
+**References**
+questions [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules); [Risks](#risks), risk 27; [impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool); [impl_plugin_rest_pool_snapshots_searched_by_name](#impl_plugin_rest_pool_snapshots_searched_by_name); [Testing](#testing) step 22; kub-testing `ISSUES.md` T31; jdss-rest-api-spec, `empirical/jdss1/v4/typespec/pools/+poolname+/snapshots/GET.tsp:126-130`; `review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, nit 4
+
+Code: the segment "A snapshot from its ID" under [Code segments](#code-segments) (`SearchOfName`, `SnapshotByID`)
+
 #### 145 `td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted`
 
 **Question**
@@ -8578,6 +9080,182 @@ questions [28](#28-td_plugin_ctrl_create_snapshot_name_checked_on_pool), [53](#5
 
 Code: `pkg/controller/controllerplugin.go:757-762` (DeleteSnapshot's answer to a snapshot that is not found), `:825-848` (ListSnapshots with a snapshot ID)
 
+#### 146 `td_plugin_driver_saved_snapshot_handle_is_a_literal_name`
+
+**Question**
+Which snapshot does a handle saved by an earlier release identify after upgrade?
+
+**Choices**
+
+- Reserve strings the old encoder could produce so a saved handle cannot select a different snapshot.
+- Look up the complete handle as a physical snapshot name, including strings the old encoder could produce.
+
+**Decision**
+Use the complete handle as the exact snapshot name on JovianDSS. For example, the
+old driver returned `sp_daily_dnBfYWJj` for `vp_abc@sp_daily`. After upgrade,
+an iSCSI DeleteSnapshot for `sp_daily` deletes `sp_daily` when deletion is
+allowed. A request for `sp_daily_dnBfYWJj` addresses a snapshot literally named
+`sp_daily_dnBfYWJj`. If it exists, restore uses it and deletion applies to it.
+If the lookup finds no match, DeleteSnapshot returns OK and leaves `sp_daily`
+in place. The controller never strips the suffix or treats the prefix as reserved.
+
+CreateSnapshot generates names in the `s_`, `sh_` and `sx_` forms. The
+`sp_daily` example refers to an existing snapshot on the appliance.
+
+**Original decision**
+> if kubernetes send requiest to delete sp_daily it will be deleted
+
+**Decided by**
+The user applied the exact-name decision in [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name) to saved handles.
+
+**References**
+[Question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id), [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name), [risk 15](#risks), [Testing](#testing) step 25, and the old encoder in `pkg/driver/snapid.go:57-59`.
+
+#### 147 `td_plugin_node_unstage_checks_mount_ownership_before_each_unmount`
+
+**Question**
+What should iSCSI NodeUnstageVolume do when another volume is mounted at the requested staging path?
+
+**Choices**
+
+- Check which volume owns each mount before removing it.
+- Treat the staging path as exclusive to the requested volume and clear every mount there.
+
+**Decision**
+Check ownership before each unmount. For a request to unstage A, the node
+may remove a visible mount of A. After each removal it inspects the stack
+again. With A above B it removes A and leaves B mounted. With only B at
+the path, A is already unstaged. In either case it finishes cleanup of
+A's target and returns OK. B keeps its mounts, sessions and node records.
+
+If B covers A, or the node cannot determine whether a remaining mount
+belongs to A, the call returns an error naming the staging path. It leaves
+the remaining mounts, sessions and node records in place. Question 124's
+logout after refused unmounts applies only to a verified mount of A.
+
+**Original decision**
+> I like your recomendations
+
+**Decided by**
+The user accepted the recommendation to check ownership on every unmount,
+including retries and stacked mounts, and to preserve the mounts and
+sessions when ownership cannot be determined.
+
+**References**
+[Question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out), [question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash), [stage 5 unstage procedure](#impl_plugin_node_unstage_logs_out), [Testing](#testing) step 32, and [CSI v1.9.0 NodeUnstageVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodeunstagevolume).
+
+#### 148 `td_plugin_ctrl_several_fs_types_take_default_else_first_supported`
+
+**Question**
+Which file system types can one iSCSI volume promise when a request contains several mount capabilities?
+
+The [controller capability check](#impl_plugin_ctrl_capabilities_checked_per_build)
+accepts ext4 and xfs individually. A new volume cannot satisfy a request
+that explicitly requires both. CSI requires CreateVolume to satisfy
+every capability in the list. ValidateVolumeCapabilities and GetCapacity
+also need to evaluate the list as a whole. Question 141 deals with a
+single stage request for a disk that already holds a file system. Here
+the controller may be checking a request before the disk exists.
+[CSI v1.9.0 CreateVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume)
+
+Both choices refuse conflicting explicit types. They differ for a new
+volume requested with one xfs capability and another that omits its type.
+
+**Choices**
+
+- Apply the ext4 default of [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)
+  to each omitted type. Refuse xfs together with an omitted type before
+  provisioning, leave the set unconfirmed in validation, and report zero
+  available capacity for it. A caller that wants xfs must specify it
+  consistently.
+- Let an omitted type use the single explicit type in the set. Accept
+  xfs together with an omitted type and default to ext4 only when all
+  types are omitted. The node must learn the chosen type even if its
+  first stage request contains only the capability that omitted it.
+
+**Decision**
+Neither choice is taken: CreateVolume of the iSCSI build refuses no
+request for naming several file system types. It makes one volume, and
+chooses the type of that volume from the mount capabilities of the
+request:
+
+1. A capability that names no type counts as one of ext4, the default
+   type of question 125.
+2. When ext4 is among the types of the request, the volume is ext4.
+3. Otherwise the volume takes the first type, in the order of the
+   request, that the build supports: ext3 or xfs.
+4. A type that the build does not support is passed over. The request
+   answers InvalidArgument for its types only when no capability names a
+   supported one.
+
+Examples, with the types in the order of the request:
+
+- xfs and none give ext4, and so do xfs and ext4;
+- xfs and ext3 give xfs, and ext3 and xfs give ext3;
+- btrfs and xfs give xfs, and btrfs and none give ext4;
+- btrfs alone answers InvalidArgument, as before.
+
+The node formats a disk at its first stage, and a stage brings one
+capability. So CreateVolume names the type it chose in the volume
+context that it answers, under the key `csi.joviandss.open-e.com/fstype`, when
+the capabilities of the request do not all come to that type.
+NodeStageVolume formats a disk that holds no file system with the type
+under that key. Where the context has no such key, it formats with the
+type of its capability, or ext4, as question 141 has it. A disk that
+holds a file system is mounted with the type that it holds, so a volume
+made from a source keeps the file system of its source under any list.
+
+ValidateVolumeCapabilities and GetCapacity keep question 125 for a type
+that the build does not support: no confirmation, and an available
+capacity of 0. Both take several supported types in one request as
+supported. ControllerPublishVolume, NodeStageVolume and
+NodePublishVolume get one capability each, and check it as before.
+
+A volume made this way does not have every capability of its request.
+That is a ninth answer that departs from a MUST of CSI v1.9.0 on
+purpose.
+
+**Original decision**
+> 148 if several fs types are provided including default --- default should be used
+> if default is not provided -- first that is supported
+
+**Decided by**
+the user, on neither choice: the answer gives a rule of its own. The
+author asked what CreateVolume does with a list in which one capability
+names a type that the build does not support, btrfs next to xfs. The
+author gave two readings: refuse the request, as question 125 has it, or
+skip that type and take the first supported one. The user chose the
+second. The author reads five things into the answers:
+
+- "Default" is ext4, the type that question 125 gives a capability that
+  names none. A capability that names ext4 and one that names no type
+  both bring the default into the list.
+- "First" follows the order of the capabilities in the request.
+- The answers speak of the request that makes a volume. The access type
+  and the access mode are checked on every capability as before: a block
+  capability, or a mode that the build lacks, still refuses the request.
+  ValidateVolumeCapabilities and GetCapacity say what a volume can be
+  staged with, and the node refuses a stage with a capability of btrfs.
+  So those two calls keep question 125.
+- The rule decides the format of an empty disk, and nothing else. The
+  volume context is the one thing that CreateVolume answers and the node
+  later gets, so the type travels there. The key is set only where the
+  types of a request differ. Kubernetes gives every capability of a
+  request one type, so the volume context of its volumes does not change.
+- The specification asks CreateVolume for an error in both cases. It
+  says that the plugin "MUST provision a volume that will satisfy ALL of
+  the capabilities specified in this list", and that "If ANY of the
+  specified volume capabilities are not supported by the SP, the call
+  MUST return the appropriate gRPC error code". So the author counts the
+  answer as the ninth departure of [What "compliant" means](#what-compliant-means). It changes question 125
+  for a request of several capabilities, and the count of eight that
+  question 130 gave.
+
+**References**
+questions [94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers_zero), [125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs), [130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared), [131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only) and [141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds); [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build); [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts); [impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only); [impl_docs_guides_changelog_and_upgrade_notes](#impl_docs_guides_changelog_and_upgrade_notes); [rule_csi_missing_or_unsupported_field_answers_invalid_argument](#rule_csi_missing_or_unsupported_field_answers_invalid_argument); [What "compliant" means](#what-compliant-means); [Testing](#testing) step 5; the specification's [CreateVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume), `volume_capabilities` and the `volume_context` of `Volume`
+
+Code: `pkg/controller/controllerplugin.go:504-509` (the volume context of the reply), `:523-527` (the check of the capabilities); `pkg/node/host.go:113` (the type of the format)
+
 ## Relationship to other designs
 [Relationship_to_other_designs](#relationship-to-other-designs)
 
@@ -8589,12 +9267,13 @@ Code: `pkg/controller/controllerplugin.go:757-762` (DeleteSnapshot's answer to a
   Stage 1 of this document makes that fix
   ([question 16](#16-td_plugin_delete_snapshot_crash_fix_in_first_stage)).
 - Work left for later, in kub-testing's tracker:
-  - four later records: one on target access with CHAP per node and one target
+  - five later records: one on target access with CHAP per node and one target
     per node (T14, [question 7](#7-td_plugin_target_access_per_node_later_record)), one on panic recovery in the
     gRPC server (T15, [question 8](#8-td_plugin_panic_recovery_later_record)), one on a repeated CreateVolume from a
     snapshot that the plugin did not name, so that it answers as the first
-    call did (T27, [question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)), and one on file system types
-    other than ext3, ext4 and xfs in the iSCSI build (T28, [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs));
+    call did (T27, [question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)), one on file system types
+    other than ext3, ext4 and xfs in the iSCSI build (T28, [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)), and one on a
+    timeout for csi-snapshotter in the manifests (T23, [question 92](#92-td_plugin_csi_snapshotter_timeout_left_to_later_record));
   - a proposal to move the node's iSCSI steps to `csi-lib-iscsi` (T16,
     [question 14](#14-td_plugin_node_iscsi_code_kept));
   - a mapping of REST codes to gRPC codes (T18,
@@ -8608,7 +9287,6 @@ Code: `pkg/controller/controllerplugin.go:757-762` (DeleteSnapshot's answer to a
     questions [34](#34-td_plugin_driver_snapshot_lists_paging_kept_skip_fix_later) and [56](#56-td_plugin_driver_paged_snapshot_list_skip_counted_as_finding));
   - support of the block access type in the iSCSI build (T22,
     [question 89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type));
-  - a timeout for csi-snapshotter in the manifests (T23, [question 92](#92-td_plugin_csi_snapshotter_timeout_left_to_later_record));
   - the node's check of a disk's SCSI ID and size (T24, [question 111](#111-td_plugin_node_disk_scsi_id_and_size_checked_later));
   - the node's own decision to format a disk (T25, [question 110](#110-td_plugin_node_format_left_to_mount_library_for_now));
   - the publish's check of a staging mount that is corrupted, or turned
@@ -8616,6 +9294,16 @@ Code: `pkg/controller/controllerplugin.go:757-762` (DeleteSnapshot's answer to a
   - the calls sent before the pool's list shows a new snapshot, in a
     record of their own once testing shows one of their three wrong
     answers (T29, [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted), [risk 34](#risks));
+  - a probe of the anchored search `^name$` in jdss-rest-api-spec, which
+    its owner runs, and then the anchor in the plugin's search (T31,
+    [question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept));
+  - a snapshot whose name ends in a space, made on JovianDSS itself: what
+    the calls other than ListSnapshots answer for one, for a later look
+    (T30, [question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space), [risk 14](#risks));
+  - a command of the node that waits in the kernel, outlives its call
+    and keeps the lock of the volume (T32, [question 137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later), [risk 35](#risks));
+  - the zombies that the children of a killed command become, until the
+    node pod restarts (T33, [question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later), [risk 36](#risks));
   - the deadline of a REST request, in the later design of the REST client
     ([ADR 0002, Future work: request deadlines](0002-api-v4-compliance-jdss1.md#future-work-request-deadlines)),
     which [question 95](#95-td_plugin_sidecar_timeouts_of_question_11_kept) and [risk 20](#risks) wait on.
@@ -8733,6 +9421,10 @@ faults of its own. Its DeleteSnapshot deletes the clones of a NAS snapshot
 Until that record, its DeleteSnapshot deletes only the snapshots that the
 plugin named, and answers FailedPrecondition to any other that ListSnapshots
 lists ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)).
+JovianDSS deletes those clones, and their shares, in the first DELETE of
+the snapshot, which the driver sends before it looks for clones (kub-testing
+D15). The check is one of the name's form, so a snapshot that a person
+makes in the form `s_`, `sh_` or `sx_` passes it, and its clones go too.
 A NAS volume without a quota reads as size 0
 (`bug_plugin_driver_nas_quota_null_size_zero`). A NAS clone whose names are
 together too long for its intermediate snapshot is refused by JovianDSS and
@@ -8765,6 +9457,46 @@ volumes are to come later (kub-testing T22,
 and xfs (T28, [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). NodeStageVolume
 tries each address of the target in turn with one session. That is where
 multipath would begin.
+
+### Future work: a timeout for csi-snapshotter
+[Future_work_a_timeout_for_csi-snapshotter](#future-work-a-timeout-for-csi-snapshotter)
+
+The manifests give csi-snapshotter v6.2.3 no `--timeout`, so it takes its
+default ([question 92](#92-td_plugin_csi_snapshotter_timeout_left_to_later_record)). The attacher has 60 s and the provisioner 150 s
+([question 11](#11-td_plugin_timeouts_config_key_and_sidecar_flags)). Each CreateSnapshot now searches the pool for its name, and
+reads its new snapshot up to 7 times, 1 s apart ([question 135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart)). A
+DeleteSnapshot searches the pool, and can delete attach clones first
+([question 70](#70-td_plugin_driver_delete_snapshot_deletes_attach_clones_then_fails)). kub-testing T23 holds the work.
+
+### Future work: a repeated volume from a snapshot not named by the plugin
+[Future_work_a_repeated_volume_from_a_snapshot_not_named_by_the_plugin](#future-work-a-repeated-volume-from-a-snapshot-not-named-by-the-plugin)
+
+A repeated CreateVolume from a snapshot that the plugin did not name
+answers AlreadyExists, where it should answer as the first call did
+([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record), [risk 26](#risks)). `VolumeComply` reads the names of the
+new volume's origin as names in the plugin's format
+(`pkg/controller/controllerplugin.go:473-481`). The REST module reads each
+part of an origin only up to a character other than a letter, a digit,
+`_`, `-` or `.` (`pkg/rest/types_methods.go:205-210`), and JovianDSS takes
+`:` and a space in a snapshot's name. The author proposed to compare the
+requested ID with the ID that a listed snapshot gets, with no descriptor
+of the origin. That proposal is written into T27 as a starting point, and
+is not decided. kub-testing T27 holds the work.
+
+### Future work: calls sent before the snapshot list shows a snapshot
+[Future_work_calls_sent_before_the_snapshot_list_shows_a_snapshot](#future-work-calls-sent-before-the-snapshot-list-shows-a-snapshot)
+
+The pool's list of snapshots shows a new snapshot up to about 1.1 s after
+its create (jdss-rest-api-spec, `empirical/hurl/project-status.md`,
+finding R4). DeleteSnapshot, ListSnapshots by ID and the name check of
+CreateSnapshot search once. A call sent within that time can answer OK
+while the snapshot stays, answer an empty list, or make a second snapshot
+of the name ([question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted), [risk 34](#risks)). Testing steps 35 and 36
+count such runs. The question weighed two fixes: the controller keeps,
+for a few seconds, the name and the volume of each snapshot it made, or
+CreateSnapshot answers only once the list shows the new snapshot. A
+record of its own takes it up when testing shows one of the three
+answers. kub-testing T29 holds the work.
 
 ## Advice
 [Advice](#advice)
@@ -9297,6 +10029,94 @@ multipath would begin.
   ID; `:1388-1403`, the test of a name that another volume has. The same
   check counted eighteen diffs behind their items, not seventeen: the
   note of the NodeExpandVolume diff says so since the corrections.
+- The user (2026-12-13): the cleanup of a volume that fails to grow stays
+  as it is, and takes a source snapshot named in a volume's form with the
+  volume, [question 139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume). Risk 28, the create item and the delete-volume item name the case. Open
+  question 140 now says who makes a snapshot whose name ends in a space.
+  A verification of commit `f80937e`
+  (`review/2026-12-13-adr-0003-f80937e-verification.md`, correction 5)
+  found that risk 34 charged 6 s to a snapshot whose own name is `sx_`
+  and a hash; the sentence is corrected. Its other corrections are not
+  worked in here.
+- A further comparison with the verification of `f80937e` on 2026-12-13
+  added questions 146 to 148 on conflicting snapshot IDs after upgrade,
+  staging-path ownership, and file system types requested together.
+  Question 143 covers a delete retried against two snapshots of the same
+  name. Question 131 supplies the first-format decision. The clone loss on
+  a NAS snapshot delete already has an issue under [Future work: the NFS build](#future-work-the-nfs-build).
+  The comparison against the separate `kub-testing/issues` files is pending.
+- The user (2026-12-13): a snapshot whose name ends in a space is declared
+  under risk 14, and ListSnapshots leaves it out, [question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space). The author asked which of three readings "ignore it on
+  snapshot listing" has, and the user chose that one. The two items of
+  ListSnapshots, the segment "A snapshot from its ID", risk 14,
+  What "compliant" means and Testing follow, and the notes of the two
+  diffs say that the diffs do not hold the check yet. kub-testing T30
+  keeps the case for a later look.
+- The user (2026-12-13): a repeated DeleteSnapshot of an ID that two
+  snapshots share deletes the second snapshot too, and DeleteSnapshot does
+  not refuse such an ID, [question 143](#143-td_plugin_ctrl_repeated_delete_snapshot_of_shared_id_deletes_next_one_declared). The item of the snapshot search, risk 14 and What "compliant" means declare
+  the repeat. No code changes.
+- The user (2026-12-13): the search for a snapshot is anchored, `^name$`,
+  when JovianDSS takes it, and the plugin compares the names exactly in
+  every case, [question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept). The item of the snapshot search, the segment "A snapshot from its ID", risk 27 and
+  Testing step 22 follow. The probe is the owner's of jdss-rest-api-spec,
+  kub-testing T31.
+- The user (2026-12-13): the stage mounts a disk with the file system
+  that it holds, [question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds). The stage item, the reader-only item, the guides, Testing steps 4 and 28,
+  the Decision and What "compliant" means follow: the capability's type
+  formats an empty disk alone, every xfs disk gets `nouuid`, and a
+  repeated stage no longer compares the type. The notes of the two stage
+  diffs say what the diffs still do.
+- The user (2026-12-13) asked for open questions 137 and 138 to be
+  explained. Both are rewritten in plain words, with their terms, an
+  example in numbered steps and the cost of each choice. Their choices
+  are the same.
+- The user (2026-12-13): an ID in the hash form is the name of the object on JovianDSS, [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name). An operator renames an existing object whose name exceeds the limit of an ID.
+- The user (2026-12-13): the iSCSI DeleteSnapshot uses the exact snapshot ID that Kubernetes sends, [question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name), also for an ID saved before the upgrade.
+- The user (2026-12-13): the iSCSI unstage checks the owner of each mount before it unmounts it, [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount). The unstage item and Testing step 32 cover a retry at another volume's mount and both orders of a mixed stack.
+- The user (2026-12-13): questions 137 and 138 are unsolved issues that
+  are addressed later, [question 137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later) and [question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later). A command that waits in the kernel outlives its call, and the
+  children of a command that the node kills stay zombies. Risks 35 and
+  36 name them, the commands item and Testing step 27 point to them, and
+  kub-testing T32 and T33 keep them. No choice of either question is
+  taken, and no code changes.
+- The user (2026-12-13): a CreateVolume whose capabilities name several
+  file system types takes the default, ext4, when the list holds it, and
+  otherwise the first type that the build supports, [question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported). The author asked whether a type that the build does not support
+  still refuses such a request, and the user chose to skip it. The
+  capability item, the stage item, the reader-only item, the guides,
+  Testing step 5, the Decision and [What "compliant" means](#what-compliant-means) follow: the choice travels
+  to the node in the volume context, and the departures from a MUST are
+  nine. The notes of three diffs say what the diffs still do. No question
+  is open.
+- A fifteenth review of readiness (2026-12-13),
+  `review/2026-12-13-adr-0003-readiness-review-15.md`, and an addendum to
+  it by a second session,
+  `review/2026-12-13-adr-0003-readiness-review-15-addendum.md`, both on
+  the version with questions 137 to 148 decided. On the user's request the
+  author corrected on 2026-12-14 what changes the text and not an answer of
+  the plugin, and no decided question, as question 134 reads such a
+  request. From the addendum: the stage of Testing step 35, from stage 4
+  on, and a rule in the Testing intro for a step whose cases come from
+  several stages (finding 1); the snapshot IDs of an earlier release in the
+  Decision, risk 15, the upgrade notes and Testing step 6 (finding 8); the
+  paragraph added to question 124, taken out, since question 147 says it
+  (finding 10); the node's answers to a missing volume (finding 11); the
+  Consequences (finding 12); the order of the commits of stages 3 and 5
+  (finding 13); the unmount of the unstage (finding 14); the first login
+  of question 136 (finding 15); the time of the tries (finding 16); the
+  descriptor of a snapshot found and the note of the search diff (finding
+  17); the NFS build's clones (finding 18); risk 28 in the guides (finding
+  19); risks 27, 35 and 36 (finding 20); later records and later work,
+  with three subsections of Future work (finding 21); stage 8 (finding
+  23); the cost, Table 8 and the form of three entries above (finding 24);
+  and its nits, with three rows of Terms. The other findings need a
+  decision, and stay as the two files state them: the review's findings 1
+  to 5, and the addendum's findings 2 to 7 and 9. The review's finding 6
+  is the addendum's finding 1. Left to kub-testing, which another session
+  is editing: T27 and the rows of `issues/design-items.md` that do not yet
+  follow questions 142, 146 and 147 (finding 22). Question 146 keeps its word
+  "restore", since a decided question is not changed.
 - The user (2026-11-29): the shipped example configurations set
   `idletimeout` to 120 s, [question 58](#58-td_plugin_example_configurations_set_idletimeout_120s). The limit of 128 characters holds for
   a volume, and a clone may have a name of that length
@@ -9580,7 +10400,9 @@ func ReadID(kind, id string) (csiName string, known bool, st IDState) {
 The IDs of a snapshot and their reading go into `pkg/common/ids.go`, beside
 `ReadID`, with `SnapshotName`, the characters that JovianDSS takes in a
 snapshot's name ([question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)). A volume's name is read with `PlainName` of
-`pkg/common/names.go`. What depends on the build or asks the pool goes
+`pkg/common/names.go`. `SearchOfName` gives the anchored search of
+[question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept), which the calls send only when the recordings show that JovianDSS
+takes it. `SnapshotListed` checks both names against the ID limit ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)) and excludes a snapshot name ending in a space ([question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space)). What depends on the build or asks the pool goes
 into `pkg/driver/ids.go`. All are exported, because the controller calls
 them. `FindSnapshot`
 goes into the iSCSI driver, `pkg/driver/iscsi_driver.go`. `SearchSnapshots` is the new call of
@@ -9595,7 +10417,7 @@ driver has the same `FindSnapshot` with `SnapshotParentNASVolume`.
 ```go
 // In pkg/common/ids.go.
 
-// MaxID is the longest ID that CSI takes: 128 bytes.
+// MaxID is the maximum byte length this driver accepts for a CSI handle.
 const MaxID = 128
 
 // SnapshotName takes the characters that JovianDSS takes in a snapshot's
@@ -9604,69 +10426,35 @@ const MaxID = 128
 // the pattern of a search. A volume's name takes those of PlainName.
 var SnapshotName = regexp.MustCompile(`^[A-Za-z0-9_.: -]+$`)
 
-// SnapshotID gives the ID of the snapshot name, on any volume: the name
-// itself, whoever named the snapshot (questions 49 and 118), or sx_ and the
-// SHA-256 of the name when it is longer than CSI allows. sx_ and a hash is
-// also the name of a snapshot in the hash form (question 116). The two are
-// hashes of different texts: a CSI name, which CSI holds to 128 bytes, and
-// a name of more.
-func SnapshotID(name string) string {
-	if len(name) <= MaxID {
-		return name
-	}
-	return fmt.Sprintf("sx_%X", sha256.Sum256([]byte(name)))
-}
-
-// SourceVolumeID gives the source volume ID of a listed snapshot: the name
-// of its volume, or vx_ and the SHA-256 of the name when the name is longer
-// than CSI allows. A volume in the hash form, vx_ and the SHA-256 of its CSI
-// name, has its name as its ID here, as in every other call (question 116).
-func SourceVolumeID(volume string) string {
-	if len(volume) <= MaxID {
-		return volume
-	}
-	return fmt.Sprintf("vx_%X", sha256.Sum256([]byte(volume)))
-}
-
-func isHashID(prefix, id string) bool {
-	return strings.HasPrefix(id, prefix) && HashName.MatchString(id[len(prefix):])
-}
-
-// ReadSnapshotID reads a snapshot ID of a request. The ID is a snapshot's
-// name, and the call searches the pool for it. hashed is true for sx_ and a
-// hash, which may also be the hash of a name of more than 128 bytes: a call
-// that finds no snapshot of that name reads every snapshot of the pool
-// (question 118). An ID that SnapshotID would not give is one the plugin
-// cannot have made, so that one snapshot has one ID. So is an ID with a
-// character that JovianDSS does not take in a snapshot's name, and . and
-// .., which the REST module refuses: no request goes out for it
-// (question 122).
-func ReadSnapshotID(id string) (hashed bool, st IDState) {
+// ReadSnapshotID validates an exact appliance snapshot name from a CSI request.
+func ReadSnapshotID(id string) IDState {
 	if id == "" {
-		return false, IDMissing
+		return IDMissing
 	}
-	if id == "." || id == ".." || !SnapshotName.MatchString(id) || SnapshotID(id) != id {
-		return false, IDNotOurs
+	if len(id) > MaxID || id == "." || id == ".." || !SnapshotName.MatchString(id) {
+		return IDNotOurs
 	}
-	return isHashID("sx_", id), IDOK
+	return IDOK
 }
 
-// ReadSourceVolumeID reads the source volume ID of ListSnapshots, which
-// lists the snapshots of every volume: the name of any volume, or vx_ and a
-// hash. hashed is true for vx_ and a hash, which is the name of a volume in
-// the hash form or the hash of a longer name. The call lists the snapshots
-// of the volume of that name, and asks VolumeOfSourceID only when no volume
-// has it (question 118). ok is false for an ID that no listed snapshot has,
-// and for one with a character that JovianDSS does not take in a volume's
-// name: the list is then empty, and no request goes out (question 122).
-func ReadSourceVolumeID(id string) (volume string, hashed, ok bool) {
-	if isHashID("vx_", id) {
-		return id, true, true
-	}
-	if !PlainName.MatchString(id) || SourceVolumeID(id) != id {
-		return "", false, false
-	}
-	return id, false, true
+// SearchOfName gives the search that returns the snapshots named name
+// alone, whatever their case: the name between ^ and $, with each . of it
+// written \. so that it stands for itself. It is sent only when the
+// recordings show that JovianDSS takes ^ and $ together in a search;
+// otherwise the name itself is sent. The caller compares the name of each
+// entry with the name it asked for in either case (question 144).
+func SearchOfName(name string) string {
+	return "^" + strings.ReplaceAll(name, ".", `\.`) + "$"
+}
+
+// SnapshotListed checks the two required IDs and the appliance's trailing-space case.
+func SnapshotListed(volume, name string) bool {
+	return ReadSourceVolumeID(volume) && ReadSnapshotID(name) == IDOK && !strings.HasSuffix(name, " ")
+}
+
+// ReadSourceVolumeID accepts an exact source volume name for ListSnapshots.
+func ReadSourceVolumeID(id string) bool {
+	return len(id) > 0 && len(id) <= MaxID && PlainName.MatchString(id)
 }
 
 // In pkg/driver/ids.go.
@@ -9686,32 +10474,25 @@ const (
 // SnapshotTries for CreateVolume, 1 for DeleteSnapshot, which takes a
 // search that finds nothing as a snapshot already deleted, and 1 for
 // ListSnapshots, which takes it as no snapshot (questions 135 and 145).
-// Only a hash that no snapshot has as its name then sends one more search,
-// an empty one, which reads every snapshot of the pool in one reply
-// (question 118). The entry names its volume in Parent.Name.
+// The last miss has the same result for every literal name.
 func SnapshotByID(ctx context.Context, d CSIDriver, pool, id string, tries int) (*jrest.ResourceSnapshotShort, bool, jrest.RestError) {
-	hashed, _ := jcom.ReadSnapshotID(id)
-	match := func(_, name string) bool { return jcom.SnapshotID(name) == id }
+	match := func(volume, name string) bool {
+		return name == id && jcom.ReadSourceVolumeID(volume)
+	}
 	for try := 1; ; try++ {
 		s, found, err := d.FindSnapshot(ctx, pool, id, match)
-		if err != nil || found {
+		if err != nil || found || try >= tries {
 			return s, found, err
-		}
-		if try >= tries {
-			break
 		}
 		if err := SleepWithin(ctx, SnapshotPause); err != nil {
 			return nil, false, err
 		}
 	}
-	if !hashed {
-		return nil, false, nil
-	}
-	return d.FindSnapshot(ctx, pool, "", match)
 }
 
 // SleepWithin sleeps for d, or answers the error of ctx when it ends
-// first: the tries end with the time of the call.
+// first: the sleeps end with the time of the call. A request already sent
+// ends within idletimeout (risk 20).
 func SleepWithin(ctx context.Context, d time.Duration) jrest.RestError {
 	select {
 	case <-ctx.Done():
@@ -9724,8 +10505,8 @@ func SleepWithin(ctx context.Context, d time.Duration) jrest.RestError {
 // DeletableSnapshot tells whether this build's DeleteSnapshot deletes the
 // snapshot named name, once SnapshotByID has found it. The NFS build deletes
 // only a snapshot that the plugin named, in a form of a snapshot's name,
-// until the record on the NFS build: its driver deletes the clones of a
-// snapshot by their names (question 126). DeleteSnapshot answers
+// until the record on the NFS build: JovianDSS deletes the clones of a NAS
+// snapshot, and their shares, with it (question 126, kub-testing D15). DeleteSnapshot answers
 // FailedPrecondition to another, and names it.
 func DeletableSnapshot(name string) bool {
 	if jcom.PluginProtocol != jcom.NFS {
@@ -9735,26 +10516,11 @@ func DeletableSnapshot(name string) bool {
 	return err == nil
 }
 
-// VolumeOfSourceID finds the name of the volume whose source volume ID is
-// the hash form id, among the volumes of the pool's snapshots: one whose
-// longer name gives that hash. ListSnapshots asks it only when no volume
-// is named id (question 118). A volume without a snapshot is not found, and
-// its list is empty.
-func VolumeOfSourceID(ctx context.Context, d CSIDriver, pool, id string) (string, bool, jrest.RestError) {
-	s, found, err := d.FindSnapshot(ctx, pool, "", func(volume, _ string) bool {
-		return jcom.SourceVolumeID(volume) == id
-	})
-	if err != nil || !found {
-		return "", false, err
-	}
-	return s.Parent.Name, true, nil
-}
-
 // In pkg/driver/iscsi_driver.go.
 
 // FindSnapshot returns the first snapshot of a zvol in the pool, among those
-// whose name matches search, for which match holds; an empty search reads
-// every snapshot of the pool. It is a method of the driver's interface, so
+// whose name matches the requested search and passes match.
+// It is a method of the driver's interface, so
 // the controller can call it. The entry names the snapshot's volume in
 // Parent.Name. found is false when no snapshot of a zvol fits.
 func (d *CSIISCSiDriver) FindSnapshot(ctx context.Context, pool, search string, match func(volume, name string) bool) (snap *jrest.ResourceSnapshotShort, found bool, err jrest.RestError) {
@@ -10340,7 +11106,7 @@ new file mode 100644
  }
 ```
 
-**[impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name)**, stage 3. It reads an ID as a name through `NewSnapshotDescFromSDS`, which [impl_plugin_ctrl_ids_read_in_one_order](#impl_plugin_ctrl_ids_read_in_one_order) replaces. Alone it leaves a descriptor made from an ID without its volume. The diff of [impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool) gives it one, so the three ship together. Merged after the names diff, `snapid.go` no longer uses `fmt` and `strings`: remove the two imports in this commit. The diff keeps the filters of the snapshot lists and builds each entry of ListSnapshots from descriptors of names the plugin reads. The item lists every snapshot, with `NewSnapshotDescOfNames`, and `SnapshotID` and `SourceVolumeID` of the segment "A snapshot from its ID" (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)), and the implementation follows the item. Alone, the diff makes `TestSnapshotIDFromACSIRequest` panic at `pkg/driver/lunid_test.go:64`, where the descriptor it reads has no volume. The panic stops the other tests of `pkg/driver`, so the commit changes that test with it.
+**[impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name)**, stage 3. It reads an ID as a name through `NewSnapshotDescFromSDS`, which [impl_plugin_ctrl_ids_read_in_one_order](#impl_plugin_ctrl_ids_read_in_one_order) replaces. Alone it leaves a descriptor made from an ID without its volume. The diff of [impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool) gives it one, so the three ship together. Merged after the names diff, `snapid.go` no longer uses `fmt` and `strings`: remove the two imports in this commit. The diff keeps the filters of the snapshot lists and builds each entry of ListSnapshots from descriptors of names the plugin reads. The item lists entries with addressable names using `NewSnapshotDescOfNames`, the literal IDs and `SnapshotListed` ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)) from the segment "A snapshot from its ID" (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool), [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space)), and the implementation follows the item. Alone, the diff makes `TestSnapshotIDFromACSIRequest` panic at `pkg/driver/lunid_test.go:64`, where the descriptor it reads has no volume. The panic stops the other tests of `pkg/driver`, so the commit changes that test with it.
 
 ```diff
 --- a/pkg/driver/snapid.go
@@ -10483,7 +11249,7 @@ new file mode 100644
  	path := apiPath("/pools/%s/nas-volumes", pool).page(page, perPage)
 ```
 
-**[impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool)**, stage 3. It holds the code of the segment "A snapshot from its ID", a copy of it for the NFS driver, and a helper that the three calls of the controller share. It calls `SearchSnapshots` of the diff before it. In ListSnapshots by ID it only gives the descriptor its volume: [impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot](#impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot) rewrites that branch in stage 4. The diff's `FindSnapshot` takes a name and keeps the entries of that exact name, and the diff counts a snapshot on a volume whose name the plugin does not read as not found. The segment's `FindSnapshot` takes a search and a test, and the calls look for the snapshot whose ID is the one asked for, through `SnapshotByID`, so that every snapshot is found under its name, and one whose name has more than 128 bytes under `sx_` and its hash (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). The segment also sends again, 7 times 1 s apart, a search of CreateVolume from a snapshot that finds nothing (questions [135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart) and [145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted)), which the diff does not. The implementation follows the segment.
+**[impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool)**, stage 3. It holds an earlier form of the code of the segment "A snapshot from its ID", a copy of it for the NFS driver, and a helper that the three calls of the controller share. It calls `SearchSnapshots` of the diff before it. In ListSnapshots by ID it only gives the descriptor its volume: [impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot](#impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot) rewrites that branch in stage 4. The diff's `FindSnapshot` takes a name and keeps the entries of that exact name, and the diff counts a snapshot on a volume whose name the plugin does not read as not found. The segment's `FindSnapshot` takes a search and a test, and the calls look for the snapshot whose ID is the one asked for, through `SnapshotByID`, so that a snapshot is found only under its exact name on JovianDSS (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). The segment also sends again, 7 times 1 s apart, a search of CreateVolume from a snapshot that finds nothing (questions [135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart) and [145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted)), which the diff does not. The diff also has neither the check of `DeletableSnapshot` in the NFS build's DeleteSnapshot ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)) nor the anchored search of `SearchOfName` ([question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept)). The implementation follows the segment.
 
 ```diff
 --- a/pkg/controller/controllerplugin.go
@@ -11270,7 +12036,7 @@ new file mode 100644
  	return nil
 ```
 
-**[impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot](#impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot)**, stage 4. It replaces the branch that the diff of [impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool) wires to the search, and finds the snapshot through `FindSnapshot`. The diff answers an empty list for a snapshot of a volume whose name the plugin does not read. The item answers it with the IDs of `SnapshotID` and `SourceVolumeID`, and finds it through `SnapshotByID` (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)); the implementation follows the item. Merged after stage 3, keep stage 3's checks of both IDs before the search, and read the ID with its state. It calls `jcom.CSINameOf` of the names diff.
+**[impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot](#impl_plugin_ctrl_list_snapshots_by_id_answers_the_snapshot)**, stage 4. It replaces the branch that the diff of [impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool) wires to the search, and finds the snapshot through `FindSnapshot`. The diff answers an empty list for a snapshot of a volume whose name the plugin does not read. The item finds it through `SnapshotByID`, reports the physical names from the entry, and applies `SnapshotListed` to both names before returning it (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool), [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space)); the implementation follows the item. Merged after stage 3, keep stage 3's checks of both IDs before the search, and read the ID with its state. It calls `jcom.CSINameOf` of the names diff.
 
 ```diff
 --- a/pkg/controller/controllerplugin.go
@@ -11458,7 +12224,7 @@ new file mode 100644
 +}
 ```
 
-**[impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build)**, stage 4. It also takes out the check of the volume context (`pkg/controller/controllerplugin.go:1024-1027`), which tested the capabilities a second time. It removes the field `vCap` and the variable `supported`, which the lists of the builds replace. A capability without an access mode keeps its access type. GetCapacity answers 0 to a capability the build does not support. It breaks `TestCreateVolumeWhenTheVolumeCannotBeRead` (`pkg/controller/volumes_test.go:97`), whose capability has no access mode. The lists of the builds and `UnsupportedCapability` go into the new file `pkg/common/accessmodes.go`, and ControllerPublishVolume checks its capability with it ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). `UnsupportedCapability` judges a capability without an access type by its mode alone: the item answers InvalidArgument to it outside ValidateVolumeCapabilities, and the implementation follows the item. The diff leaves ControllerExpandVolume, ControllerModifyVolume and ControllerGetVolume with their empty Unimplemented (`pkg/controller/controllerplugin.go:1042`, `:1047`, `:1052`); the item gives each a message ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)), and the implementation follows the item.
+**[impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build)**, stage 4. It also takes out the check of the volume context (`pkg/controller/controllerplugin.go:1024-1027`), which tested the capabilities a second time. It removes the field `vCap` and the variable `supported`, which the lists of the builds replace. A capability without an access mode keeps its access type. GetCapacity answers 0 to a capability the build does not support. It breaks `TestCreateVolumeWhenTheVolumeCannotBeRead` (`pkg/controller/volumes_test.go:97`), whose capability has no access mode. The lists of the builds and `UnsupportedCapability` go into the new file `pkg/common/accessmodes.go`, and ControllerPublishVolume checks its capability with it ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). `UnsupportedCapability` judges a capability without an access type by its mode alone: the item answers InvalidArgument to it outside ValidateVolumeCapabilities, and the implementation follows the item. In CreateVolume the diff refuses each capability whose file system type the build does not support, and answers the request's parameters as the volume context. The item judges the types of a request together, chooses one in `VolumeFsType`, and answers it in a copy of the parameters where the types differ ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)); the implementation follows the item. The diff leaves ControllerExpandVolume, ControllerModifyVolume and ControllerGetVolume with their empty Unimplemented (`pkg/controller/controllerplugin.go:1042`, `:1047`, `:1052`); the item gives each a message ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)), and the implementation follows the item.
 
 ```diff
 new file mode 100644
@@ -12955,7 +13721,7 @@ new file mode 100644
  		return nil
 ```
 
-**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. It shows this item's change on the stage of `03fc012`, where the discovery command is still in place. Exit status 15 of the node record counts as success too, though open-iscsi 2.1.10 answers 0 there and writes the record again. After the mount, `growFileSystem` grows the file system to the size of the device ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)), for ext3, ext4 and xfs, the only types the iSCSI build supports ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). Before the mount, `checkDiskFileSystem` refuses a disk of another type, with `jcom.SupportedFsType` of the diff of [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build). It takes the flag `ro` as a whole flag, and mounts `xfs` without `nouuid`; the item also reads `ro` inside a flag of several options, the last of `ro` and `rw` winning, and mounts `xfs` with `nouuid` ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)), and the implementation follows the item. It runs its commands through `kexec.New()` here. Merged after the commands diff, it takes the call's runner in place of it, since `ResizeFs` runs `resize2fs` and `xfs_growfs` through its runner and not through the mount interface. The diff answers an existing mount without the grow, and takes read-only from the access mode alone: the item grows on that path too, and expects read-only for the mount flag `ro` as well, and the implementation follows the item. It compares no device: the device check, the Internal of a corrupted mount of the volume's own device or of one turned read-only by itself, and the unmount of a stale mount are stage 1's item ([question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage), [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), which no diff holds, and the implementation puts them before the comparison of this diff. The diff also looks at the staging path before it reads the publish context; the item reads the context first, as its step 1, and the implementation follows the item. One wait context, from `waitContext`, bounds the wait for the device and the read of its first 4 KiB, which `checkDeviceReads` runs in a goroutine for no longer than `--diskreadtimeout` (`jcom.DiskReadTimeout`, 60 seconds by default) before the format ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). A read that fails answers Internal and logs out; one that does not end in time answers the code of the context, and leaves the session. After a read that fails the diff runs the logout alone, where the item logs out as a failed mount does, which deletes the node record too (`pkg/node/iscsi_stage.go:113-114`); the implementation follows the item. The check that the device belongs to the volume's session and LUN is the item's: the diff's `waitForDevice` takes the link as soon as it exists, and the implementation follows the item. The check of step 1 on the name of the context's target is not in the diff ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item. The diff makes the record and logs in address by address; the item makes every record first, with one login attempt each, and tries the logins in 7 rounds ([question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)), and the implementation follows the item.
+**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. It shows this item's change on the stage of `03fc012`, where the discovery command is still in place. Exit status 15 of the node record counts as success too, though open-iscsi 2.1.10 answers 0 there and writes the record again. After the mount, `growFileSystem` grows the file system to the size of the device ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)), for ext3, ext4 and xfs, the only types the iSCSI build supports ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). Before the mount, `checkDiskFileSystem` refuses a disk of another type, with `jcom.SupportedFsType` of the diff of [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build). It takes the flag `ro` as a whole flag, and mounts `xfs` without `nouuid`; the item also reads `ro` inside a flag of several options, the last of `ro` and `rw` winning, and mounts `xfs` with `nouuid` ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)), and the implementation follows the item. The diff mounts every disk with the capability's type, and `compareStagedMount` compares that type with the mount's. The item mounts a disk that holds a file system with the disk's own type, which `checkDiskFileSystem` reads, gives `nouuid` by the type it mounts, and leaves the type out of the comparison ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)); the implementation follows the item. The diff formats an empty disk with the type of the capability alone. The item formats it with the type that the volume context names under `csi.joviandss.open-e.com/fstype`, where the context names one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)), and the implementation follows the item. It runs its commands through `kexec.New()` here. Merged after the commands diff, it takes the call's runner in place of it, since `ResizeFs` runs `resize2fs` and `xfs_growfs` through its runner and not through the mount interface. The diff answers an existing mount without the grow, and takes read-only from the access mode alone: the item grows on that path too, and expects read-only for the mount flag `ro` as well, and the implementation follows the item. It compares no device: the device check, the Internal of a corrupted mount of the volume's own device or of one turned read-only by itself, and the unmount of a stale mount are stage 1's item ([question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage), [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), which no diff holds, and the implementation puts them before the comparison of this diff. The diff also looks at the staging path before it reads the publish context; the item reads the context first, as its step 1, and the implementation follows the item. One wait context, from `waitContext`, bounds the wait for the device and the read of its first 4 KiB, which `checkDeviceReads` runs in a goroutine for no longer than `--diskreadtimeout` (`jcom.DiskReadTimeout`, 60 seconds by default) before the format ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). A read that fails answers Internal and logs out; one that does not end in time answers the code of the context, and leaves the session. After a read that fails, and after a type that `checkDiskFileSystem` refuses, the diff runs the logout alone, where the item logs out as a failed mount does, which deletes the node record too (`pkg/node/iscsi_stage.go:113-114`); the implementation follows the item. The check that the device belongs to the volume's session and LUN is the item's: the diff's `waitForDevice` takes the link as soon as it exists, and the implementation follows the item. The check of step 1 on the name of the context's target is not in the diff ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item. The diff makes the record and logs in address by address; the item makes every record first, in which the first login to an address that does not answer gives up after one `login_timeout`, and tries the logins in 7 rounds ([question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)), and the implementation follows the item.
 
 ```diff
 --- a/app/joviandssplugin/main.go
@@ -13269,7 +14035,7 @@ new file mode 100644
  	}
 ```
 
-**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. It adds `errors` to `host.go`, as the diff of [impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up](#impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up) does: keep one import when merging. The option `nouuid` of an XFS mount ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)) is the stage item's, and the implementation follows the item. The diff answers FailedPrecondition to a reader-only volume without a file system. The item formats it first with the node's own `mkfs`, then mounts it read-only ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)), and the implementation follows the item there too.
+**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. It adds `errors` to `host.go`, as the diff of [impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up](#impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up) does: keep one import when merging. The option `nouuid` of an XFS mount ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)) and the mount with the type that the disk holds ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)) are the stage item's, and the implementation follows the item. The diff answers FailedPrecondition to a reader-only volume without a file system. The item formats it first with the node's own `mkfs`, then mounts it read-only ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)), and the implementation follows the item there too. The type of that format is the one that the stage item gives, the volume context's where it names one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)).
 
 ```diff
 --- a/pkg/node/host.go
@@ -13314,7 +14080,7 @@ new file mode 100644
  		return nil
 ```
 
-**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. The hash moves to `TargetNameHash` in `pkg/common`. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. `iscsiadm` exits with status 21 when it finds no session or no record, which counts as an empty list. Left out for length: the removal of `ISCSiUnStageVolume`, `UnStageVolume` and `UMountDevice`. Merged after the commands diff, `iscsiadmList` takes the call's context. The diff keeps today's one unmount, and returns before the logout when it fails. The item unmounts in attempts, logs the processes that hold the mount, and logs out when every attempt has failed ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)); the implementation follows the item. The diff matches each target whose name ends with `:` and the hash. The item matches the whole name, with the node's prefix from `--iqnprefix`, and the stage refuses a target of another name ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item.
+**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. The hash moves to `TargetNameHash` in `pkg/common`. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. `iscsiadm` exits with status 21 when it finds no session or no record, which counts as an empty list. Left out for length: the removal of `ISCSiUnStageVolume`, `UnStageVolume` and `UMountDevice`. Merged after the commands diff, `iscsiadmList` takes the call's context. The diff keeps today's one unmount, and returns before the logout when it fails. The item unmounts in attempts, logs the processes that hold the mount, and logs out when every attempt on a verified mount has failed ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)); the implementation follows the item. The diff also omits the per-mount ownership check required by [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount). The diff matches each target whose name ends with `:` and the hash. The item matches the whole name, with the node's prefix from `--iqnprefix`, and the stage refuses a target of another name ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item.
 
 ```diff
 --- a/pkg/common/common.go
@@ -13634,7 +14400,7 @@ new file mode 100644
  
 ```
 
-**[impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call)**, stage 5. The new file `pkg/node/callmount.go` holds the command and the mounter of a call, and `iscsiadm` takes the call's context. Once merged, the unstage's commands take the context the same way. Left out for length: the wrap of the error in NodeUnstageVolume, NodePublishVolume and NodeUnpublishVolume, the same line that NodeStageVolume shows. The rewrite of the wrapper in stage 6 touches the same lines of the wrapper. Merged after stage 1, its `iscsiadm(ctx, …)` takes the place of the `iscsiadm(…)` of stage 1: remove the older one. The diff's `command` sets `WaitDelay` alone, and its `callExec` makes the library's commands with `k8s.io/utils/exec`. The item starts each command in a process group of its own, kills the group, and gives the library a runner of the node's own commands ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)); the implementation follows the item. Its `umount` answers every failure, where the library can take "not mounted" as done (k8s.io/mount-utils v0.30.0, `mount_linux.go:875-889`). An unmount that races with another then answers Internal, and its retry finds nothing mounted.
+**[impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call)**, stage 5. The new file `pkg/node/callmount.go` holds the command and the mounter of a call, and `iscsiadm` takes the call's context. Once merged, the unstage's commands take the context the same way. Left out for length: the wrap of the error in NodeUnstageVolume, NodePublishVolume and NodeUnpublishVolume, the same line that NodeStageVolume shows. The rewrite of the wrapper in stage 6 touches the same lines of the wrapper. Merged after stage 1, its `iscsiadm(ctx, …)` takes the place of the `iscsiadm(…)` of stage 1: remove the older one. The diff's `command` sets `WaitDelay` alone, and its `callExec` makes the library's commands with `k8s.io/utils/exec`. The item starts each command in a process group of its own, kills the group, and gives the library a runner of the node's own commands ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)); the implementation follows the item. Its `umount` answers every failure, where the library can take "not mounted" as done (k8s.io/mount-utils v0.30.0, `mount_linux.go:875-889`). An unmount that races with another then answers Internal, and its retry finds nothing mounted. The iSCSI unstage does not take `UnmountWithForce` for its attempts: it runs `umount` and `umount -f` itself, with the check of the mount's owner between them ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)).
 
 ```diff
 --- a/deploy/container/scripts/iscsiadm
@@ -14896,7 +15662,7 @@ or that answer a case differently from the other calls.
 | What happens | for a repeated CreateVolume from a snapshot, the check reads the two names of the existing volume's origin as names of the plugin, and answers AlreadyExists when it cannot read one. The REST module reads each part of an origin only up to a character other than a letter, a digit, `_`, `-` or `.`, and JovianDSS takes `:` and a space in a snapshot's name |
 | Effect | none today, because no call takes a snapshot that the plugin did not name. That is a snapshot whose name, or whose volume's name, is not in the plugin's form of now: one that a person or another tool made, one of an earlier release, and the intermediate snapshot of a clone, which the plugin names after the new volume ([question 119](#119-td_docs_question_117_names_kept_and_their_scope_stated)). Under this document such a snapshot has an ID and can be the source of a volume ([question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)). The first CreateVolume makes the volume, and every repeat of it answers AlreadyExists, where a repeated call answers as the first did. The grow of [question 99](#99-td_plugin_ctrl_repeated_create_grows_volume_left_at_source_size) does not recognise such a source either ([risk 26](#risks)) |
 | Evidence | code reading; `review/2026-12-10-adr-0003-readiness-review-12.md`, findings 1 and 4 |
-| Assigned to | not this document: left to a later record, kub-testing T27 ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)). The comparison that the author proposed gives the origin the ID that `SnapshotID` gives a listed snapshot. Since [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume) this document reads an origin whole, for every reader of an origin, and T27 keeps the comparison of `VolumeComply` |
+| Assigned to | not this document: left to a later record, kub-testing T27 ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)). The proposed comparison uses the origin snapshot's physical name as its ID. Since [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume) this document reads an origin whole, for every reader of an origin, and T27 keeps the comparison of `VolumeComply` |
 
 ### Data loss and corruption
 [Data_loss_and_corruption](#data-loss-and-corruption)
@@ -16047,7 +16813,7 @@ Calls that answer success for a state that does not exist.
 | `aopt_` names | the options this document weighs | this document |
 | `td_` names | the tactical decisions of this document, which keep the numbers of their questions | this document. The registry of names does not hold them. |
 | the presets identity, controller A, controller B, controller capacity and node | groups of csi-sanity tests that kub-testing runs together | `kub-testing/tests/csi-sanity/` |
-| T7, T8, T10, T14 to T27, F6, F32, C11, C14, K16, MF9, TOOL10 | rows of the kub-testing tracker | `kub-testing/ISSUES.md` |
+| T7, T8, T10, T14 to T33, F6, F32, C11, C14, K16, MF9, TOOL10 | rows of the kub-testing tracker | `kub-testing/ISSUES.md` |
 | B1, C11 and D9 | findings of the code review of 2026-10-02 | `review/2026-10-02-code-review.md` |
 | items 58 to 74 | items of the plugin's backlog | `review/backlog.md` |
 | D1 to D7 | the items of the earlier document that this one reworks | `docs/design/0003-controller-crash-fixes-design.md` |
@@ -16203,10 +16969,7 @@ in two cases: today's `<snapshot name>_<base64 of the volume's name>`
 after stage 3, the name of a snapshot that the plugin did not name, which
 is its ID ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). A clone's intermediate snapshot has no
 prefix of its own either. It is named like the new volume, so it is a
-snapshot that carries a volume's prefix. After stage 3, `vx_` and `sx_`
-each stand before two kinds of hash: that of a CSI name, in a name of the
-plugin's own, and that of a name of more than 128 bytes already on
-JovianDSS, in an ID that ListSnapshots gives (questions [116](#116-td_plugin_driver_hash_forms_written_sx_and_vx) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). The NFS build shares the code that
+snapshot that carries a volume's prefix. After stage 3, `vx_` and `sx_` are prefixes for physical names assigned at creation. A lookup uses that entire name literally ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). The NFS build shares the code that
 names a volume and a snapshot, so its NAS volumes and their snapshots take
 the same prefixes ([question 69](#69-td_plugin_driver_nfs_build_reads_new_name_format_only)). Table 13 gives the prefixes of the Proxmox
 plugin.
@@ -16235,13 +16998,13 @@ hash form, in the current code or after stage 3.
 | `vs_<SHA-256 of the name>` | a volume: the hash form of the current code | made and read | `lunid.go:77-88`, `:142-144` | not read as a name of the plugin's own ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). An ID in this form is answered as one the plugin cannot have made, as `vp_` ([question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id)). ListSnapshots alone takes such a name as a source volume ID, as it takes the name of any volume ([question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)) | no limit: every name that is too long for `vp_` and `vb_`. The name on JovianDSS has 67 characters | not made |
 | `v_<name>` | a volume: the CSI name as it is | read only, as a legacy form ([question 27](#27-td_plugin_driver_legacy_prefixes_read_as_own)). No code makes it | `lunid.go:138-140` | made and read: a new volume whose name holds only letters, digits, `_` and `-` ([question 44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)) | not made | 126 characters. The name on JovianDSS, prefix included, then has 128 |
 | `vh_<sanitized name>_<base32 of the name>` | a volume whose name holds another character | not known | none | made and read ([question 44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)), and read only with its exact base32 ([question 86](#86-td_plugin_driver_sanitized_name_read_only_with_its_exact_base32)) | not made | 45 characters of ASCII. The name on JovianDSS then has 121, and one character more gives 130. A name with a character of more than one byte has room for fewer |
-| `vx_<SHA-256 of the name>`, and as an ID `vx_<SHA-256 of the volume's name>` | a volume: the hash form ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). Also the name of a clone's intermediate snapshot that would not fit ([question 90](#90-td_plugin_driver_clone_intermediate_snapshot_takes_hash_form_when_too_long)). As an ID alone: the source volume ID of a listed snapshot whose volume's name has more than 128 bytes ([question 115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool)) | not known | none | made and read, for a name whose readable form has more than 128 characters ([question 48](#48-td_plugin_driver_new_volume_name_held_to_128_bytes)). The hashed ID is made, and read by ListSnapshots alone | not made | no limit: every name whose `v_` or `vh_` form would have more than 128 characters. The name on JovianDSS has 67 characters. No CSI name goes into the hashed ID: it is built from the name that the volume already has on JovianDSS, and always has 67 characters |
+| `vx_<SHA-256 of the name>` | a volume in the hash form, also used to name a clone's intermediate snapshot ([question 90](#90-td_plugin_driver_clone_intermediate_snapshot_takes_hash_form_when_too_long)) | not known | none | made and read as a physical name ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)) | not made | any supported CSI name whose readable form exceeds 128 characters. The physical name is 67 characters |
 | `sp_<name>` | a snapshot: the CSI name as it is | made and read | `pkg/driver/snapid.go:38-40`, `:75-77` | not read as a name of the plugin's own ([question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read)). ListSnapshots lists such a snapshot under its name (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)) | 239 characters | not made |
 | `sb_<base32 of the name>` | a snapshot: the CSI name in base32 | made and read | `snapid.go:41-43`, `:78-84` | not read as a name of the plugin's own, as `sp_` | 150 bytes. The base32 may have 240 characters, and that of 150 bytes has 240 | not made |
 | `ss_<SHA-256 of the name>` | a snapshot: the hash form of the current code | made and read | `snapid.go:44-55`, `:90-92` | not read as a name of the plugin's own ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). ListSnapshots lists such a snapshot under its name, as `sp_` (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)) | no limit: every name that is too long for `sp_` and `sb_`. The name on JovianDSS has 67 characters | not made |
 | `s_<name>` | a snapshot: the CSI name as it is | read only, as a legacy form ([question 27](#27-td_plugin_driver_legacy_prefixes_read_as_own)). No code makes it | `snapid.go:86-88` | made and read: a new snapshot whose name holds only letters, digits, `_` and `-` ([question 43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names)) | not made | 111 characters. The name on JovianDSS, prefix included, then has 113 |
 | `sh_<sanitized name>_<base32 of the name>` | a snapshot whose name holds another character | not known | none | made and read ([question 43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names)), and read only with its exact base32 ([question 86](#86-td_plugin_driver_sanitized_name_read_only_with_its_exact_base32)) | not made | 40 characters of ASCII. The name on JovianDSS then has 108, and one character more gives 117. A name with a character of more than one byte has room for fewer |
-| `sx_<SHA-256 of the name>`, and as an ID `sx_<SHA-256 of the snapshot's name>` | a snapshot: the hash form ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). As an ID alone: a snapshot that the plugin did not name, whose name has more than 128 bytes (questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_pool) and [118](#118-td_plugin_driver_every_snapshot_id_is_its_name)) | not known | none | made and read, for a name whose readable form has more than 113 characters ([question 55](#55-td_plugin_driver_snapshot_name_at_most_113_characters_else_hash_form)). The hashed ID is made by ListSnapshots, and read by it, by DeleteSnapshot and by CreateVolume from a snapshot | not made | no limit: every name whose `s_` or `sh_` form would have more than 113 characters. The name on JovianDSS has 67 characters. No CSI name goes into the hashed ID: it is built from the name that the snapshot already has on JovianDSS, and always has 67 characters |
+| `sx_<SHA-256 of the name>` | a snapshot in the hash form ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)) | not known | none | made and read as a physical name | not made | any supported CSI name whose readable form exceeds 113 characters ([question 55](#55-td_plugin_driver_snapshot_name_at_most_113_characters_else_hash_form)). The physical name is 67 characters |
 | `se_` and `shv_` (Table 13), and `sj_` | a volume: an attach clone of a snapshot. The Proxmox plugin makes `se_` and `shv_`, and has no form `sj_` yet | not known as forms. DeleteSnapshot deletes every clone whose name begins with `s` ([dataloss_plugin_driver_iscsi_delete_snapshot_deletes_clones_named_like_snapshots](#dataloss_plugin_driver_iscsi_delete_snapshot_deletes_clones_named_like_snapshots)) | `pkg/driver/iscsi_driver.go:529-531`, `snapid.go:26-28` | made by no call. DeleteSnapshot deletes them with their snapshot, and no other clone (questions [50](#50-td_plugin_driver_se_shv_sj_name_clones_made_to_attach_snapshot) and [62](#62-td_plugin_driver_delete_snapshot_deletes_attach_clones_only)) | not made | not made |
 
 ### Names and IDs
@@ -16257,7 +17020,7 @@ Faults in how the plugin builds a name or an ID and reads it back.
 | What happens | the plugin builds the snapshot ID from the snapshot's name, a `_` and the base64 of its volume's name. On JovianDSS a snapshot's name has up to 243 characters and a volume's up to 128. So the ID reaches 416 characters. From names within the 128 bytes CSI allows a CO to send, it still reaches 384. |
 | Effect | when the snapshot or its volume has a long name, the plugin answers an ID longer than the 128 bytes CSI allows. The names Kubernetes generates give an ID of 113 characters, for a `snapshot-<UUID>` snapshot of a `pvc-ns-<UUID>` volume. Those names come from the prefixes the manifests set (`deploy/joviandss/iscsi/joviandss-csi-controller.yaml:150`) and the snapshotter's default. |
 | Evidence | code reading. ADR 0002 lowered the thresholds of a volume's name to 125 and left those of a snapshot's name as they were. |
-| Assigned to | [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name), stage 3. This document decides that a snapshot ID is never longer than 128 bytes ([question 24](#24-td_plugin_driver_snapshot_id_within_128_bytes)). The ID becomes the snapshot's name alone. A name that the plugin gives has at most 113 characters (questions [49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name) and [55](#55-td_plugin_driver_snapshot_name_at_most_113_characters_else_hash_form)), and any name of more than 128 bytes has the ID `sx_` and the SHA-256 of the name, 67 characters ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). |
+| Assigned to | [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name), stage 3. This document decides that a snapshot ID is never longer than 128 bytes ([question 24](#24-td_plugin_driver_snapshot_id_within_128_bytes)). The ID becomes the snapshot's name alone. A name that the plugin gives has at most 113 characters (questions [49](#49-td_plugin_driver_snapshot_id_is_its_name_without_volume_name) and [55](#55-td_plugin_driver_snapshot_name_at_most_113_characters_else_hash_form)), and an overlength name already on JovianDSS requires an operator rename ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). |
 
 #### bug_plugin_driver_snapshot_name_length_unchecked_against_appliance_limit
 
@@ -16437,6 +17200,7 @@ What the iSCSI build exposes.
 | Term | Meaning |
 |---|---|
 | access mode | how a volume may be used, such as SINGLE_NODE_WRITER, SINGLE_NODE_READER_ONLY or a multi-node writer. Kubernetes asks for SINGLE_NODE_WRITER as ReadWriteOnce, and for a multi-node writer as ReadWriteMany. The controller's list of supported modes has no multi-node writer today, and the NFS build goes on accepting one ([question 26](#26-td_plugin_ctrl_nfs_build_accepts_multi_node_access_modes)). |
+| addressable snapshot | a snapshot that a CSI ID can name: its name and its volume's name on JovianDSS each have at most 128 bytes, and its name does not end in a space (questions [140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space) and [142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). ListSnapshots lists only these |
 | allow list | the list of initiators a target admits. What an empty list admits is not known ([gap_jdss_rest_target_empty_allow_list_meaning](#gap_jdss_rest_target_empty_allow_list_meaning)). |
 | alpha, GA | a feature of CSI that may still change, and one that is final |
 | build | the plugin's binary, image and manifests for one protocol: iSCSI or NFS. The protocol is chosen at compile time. |
@@ -16460,7 +17224,7 @@ What the iSCSI build exposes.
 | end-to-end storage tests of Kubernetes | the storage tests of Kubernetes' end-to-end suite. They test a CSI driver deployed in a cluster, through its sidecars ([functional testing](https://kubernetes-csi.github.io/docs/functional-testing.html)). |
 | external-attacher | the repository of Kubernetes' attacher sidecar, csi-attacher |
 | gRPC | the remote procedure call protocol that CSI calls use. Its status codes are what a call answers. |
-| hash form | a name made of a prefix and the SHA-256 of the CSI name: `vx_` for a volume and `sx_` for a snapshot ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). It cannot be turned back into the CSI name. As an ID, `sx_` also stands before the hash of a snapshot's name of more than 128 bytes ([question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). Today's format has it under the prefixes `vs_` and `ss_`, which the plugin no longer reads. |
+| hash form | a name made of a prefix and the SHA-256 of the CSI name: `vx_` for a volume and `sx_` for a snapshot ([question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). It cannot be turned back into the CSI name. The ID is the full physical name ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). Today's format has it under the prefixes `vs_` and `ss_`, which the plugin no longer reads. |
 | hurl | the HTTP test tool whose runs recorded the appliance's replies |
 | ID the plugin cannot have made | an ID in none of the forms of Table 1, such as csi-sanity's made-up IDs. An ID without a known prefix that the appliance's name rules refuse is one ([question 21](#21-td_plugin_ctrl_unknown_ids_answered_as_missing_objects)). An ID in a legacy form is not ([question 27](#27-td_plugin_driver_legacy_prefixes_read_as_own)). A volume ID with a known prefix and bad content behind it is not one either. It is answered InvalidArgument ([question 40](#40-td_plugin_ctrl_id_with_known_prefix_and_bad_content_answers_invalid_argument)). After [question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read) the forms are those of that question, and no longer those of Table 1. A volume ID with one of the prefixes `vp_`, `vb_` or `vs_` is then one the plugin cannot have made (questions [52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id) and [116](#116-td_plugin_driver_hash_forms_written_sx_and_vx)). A snapshot ID is one only when it is `.` or `..`, holds a character that JovianDSS does not take in a snapshot's name, or has more than 128 bytes: any other is the name of a snapshot, whatever its prefix (questions [118](#118-td_plugin_driver_every_snapshot_id_is_its_name) and [122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)). |
 | initiator | the iSCSI client of a node, known by its initiator name |
@@ -16473,7 +17237,7 @@ What the iSCSI build exposes.
 | kub-testing | the sibling repository that holds the lab's tests, the tracker and the registry of names |
 | lab | the Kubernetes cluster and the appliances that kub-testing runs the plugin on |
 | later record | a separate ADR for a subject this document leaves out: target access (kub-testing T14), panic recovery (T15), a timeout for csi-snapshotter (T23), a repeated CreateVolume from a snapshot that the plugin did not name (T27), and file system types other than ext3, ext4 and xfs in the iSCSI build (T28). The calls sent before the pool's list shows a new snapshot get one when testing shows a wrong answer of theirs (T29). The NFS build gets a record of its own as well, which has no item in the tracker yet ([Future work: the NFS build](#future-work-the-nfs-build)) |
-| later work | the work this document leaves to kub-testing's tracker: the later records, moving to `csi-lib-iscsi` (T16), mapping the REST codes (T18), fixing the connection reset (T19), reading the snapshot lists without a skip (T20), refusing a publish to a second node (T21), the block access type (T22), the check of a disk's SCSI ID and size (T24), the node's own decision to format a disk (T25) and the publish's check of the staging mount (T26) |
+| later work | the work this document leaves to kub-testing's tracker: the later records, moving to `csi-lib-iscsi` (T16), mapping the REST codes (T18), fixing the connection reset (T19), reading the snapshot lists without a skip (T20), refusing a publish to a second node (T21), the block access type (T22), the check of a disk's SCSI ID and size (T24), the node's own decision to format a disk (T25), the publish's check of the staging mount (T26), the calls sent before the pool's list shows a new snapshot (T29), a snapshot whose name ends in a space (T30), the probe of the anchored search (T31), a command of the node that waits in the kernel (T32) and the zombies of killed commands (T33) |
 | legacy form | a name form that the plugin reads but no code writes: `v_` for a volume and `s_` for a snapshot (Table 1, [question 27](#27-td_plugin_driver_legacy_prefixes_read_as_own)). Questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names) make `s_` and `v_` the forms of new snapshots and volumes |
 | LUN | the logical unit of a target, here the zvol |
 | multipath | several sessions from a node to one target over different addresses, used as one device |
@@ -16484,6 +17248,7 @@ What the iSCSI build exposes.
 | operational stage | the first thing the Problem statement asks for, as Options considered reads it: a PVC lives its whole life in a real pod on the lab, with the shipped sidecars or the ones that replace them |
 | origin | the snapshot a volume on JovianDSS was made from, which the appliance gives as `<pool>/<volume>@<snapshot>` in the volume's `origin` field. A volume made from no snapshot has none. |
 | PersistentVolume | the Kubernetes object for one volume, which a PVC is bound to |
+| physical name | an object's name on JovianDSS, as against its CSI ID. Since [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name) the two are the same string |
 | preset | a set of csi-sanity tests that kub-testing runs together. Controller A holds the tests of volumes and publish, and controller B those of snapshots. |
 | publish | ControllerPublishVolume, which makes the target and attaches the LUN. NodePublishVolume is called a node publish. |
 | publish context | the map ControllerPublishVolume answers and NodeStageVolume gets: here the target's IQN, its addresses, its port and the LUN |
@@ -16507,7 +17272,8 @@ What the iSCSI build exposes.
 | test | one test of csi-sanity. The lifecycle tests are those that create, publish, unpublish and delete one volume. |
 | today's forms, today's format | the names an earlier release writes: `vp_` and `vb_` for a volume, `sp_` and `sb_` for a snapshot, and a snapshot ID made of the snapshot's name, a `_` and the base64 of its volume's name. Questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names) count the hash forms among them. [Question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read) leaves the hash forms out. [Question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx) counts them in again: the plugin no longer reads `vs_` and `ss_`. |
 | VDS, SDS, descriptor | VDS is the volume's name on the appliance, and SDS the snapshot's. A descriptor is the plugin's object that holds a name with its forms (`pkg/driver/lunid.go`, `snapid.go`). |
-| volume context | the map CreateVolume answers, passed to the later calls on the volume |
+| verified mount | a mount at the staging path whose device the node has checked to be LUN 0 of the volume's target, through the device's session in sysfs ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)) |
+| volume context | the map CreateVolume answers, passed to the later calls on the volume. The iSCSI build names there, under `csi.joviandss.open-e.com/fstype`, the file system type it chose for a volume whose request named several ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)) |
 | volume handle | the volume ID a PersistentVolume holds, which the CO passes to every call on the volume |
 | VolumeAttachment | the Kubernetes object that records a volume attached to a node. The attacher acts on it. |
 | VolumeSnapshotContent | the Kubernetes object for one snapshot, which a VolumeSnapshot is bound to. Kubernetes makes one for each snapshot it takes; one made by hand names the ID of a snapshot that exists. |
@@ -16522,7 +17288,7 @@ below. That compatibility is the second goal of the Problem statement
 CSI v1.9.0 on purpose. The Decision and Consequences count them from the
 lists below.
 
-Eight answers break a MUST of the specification on purpose:
+Nine answers break a MUST of the specification on purpose:
 
 - ValidateVolumeCapabilities uses the default volume capability where a
   request gives none, and does not answer InvalidArgument
@@ -16531,13 +17297,12 @@ Eight answers break a MUST of the specification on purpose:
   ([question 89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type)). Both are REQUIRED fields of the request.
 - A repeated NodeStageVolume or NodePublishVolume that differs from what is
   mounted only in what the node does not compare: the mount flags of a
-  stage, but for `ro` and `rw` among them, and anything but read-only for a publish, answers OK, where
+  stage, but for `ro` and `rw` among them, the file system type that the capability of a stage names ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)), and anything but read-only for a publish, answers OK, where
   [rule_csi_stage_or_publish_repeated_with_other_capability_answers_already_exists](#rule_csi_stage_or_publish_repeated_with_other_capability_answers_already_exists)
   asks for AlreadyExists ([question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)).
-- A delete of a volume that an earlier release named in today's forms, or
-  of a snapshot by the ID that an earlier release gave it, answers OK and
-  deletes nothing, because the plugin takes that ID as one it cannot have
-  made ([question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id)). The specification asks for an
+- A delete of a volume that an earlier release named in today's forms answers
+  OK and leaves the volume on the appliance because the plugin treats its
+  ID as unknown ([question 52](#52-td_plugin_ctrl_id_of_earlier_release_answered_as_unknown_id)). The specification asks for an
   error when a delete is not completed. A ControllerUnpublishVolume of such
   a volume answers OK too, and leaves the volume attached to its target.
   The specification asks for that answer only where the volume "can be
@@ -16548,7 +17313,10 @@ Eight answers break a MUST of the specification on purpose:
   specific snapshot vs all other snapshots supported by this plugin"
   ([Snapshot](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createsnapshot), `snapshot_id`; [question 46](#46-td_plugin_driver_names_shared_with_proxmox_plugin_on_purpose), [question 53](#53-td_plugin_ctrl_snapshot_name_single_in_pool_by_create_check), [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name)). A Proxmox cluster on the pool makes such a pair for the
   disks of one virtual machine, and so can any tool that gives the
-  snapshots of several volumes one name.
+  snapshots of several volumes one name. A DeleteSnapshot of such an ID
+  that the CO repeats deletes the next snapshot of that name too, where
+  [rule_csi_repeated_call_answers_as_the_first](#rule_csi_repeated_call_answers_as_the_first) asks that a
+  repeated call find its work done ([question 143](#143-td_plugin_ctrl_repeated_delete_snapshot_of_shared_id_deletes_next_one_declared)).
 - Outside a Kubernetes cluster, ControllerPublishVolume has no lookup of
   its nodes, and goes on with a node it has not checked
   ([question 54](#54-td_plugin_ctrl_publish_looks_node_up_among_cluster_nodes)), where
@@ -16570,12 +17338,30 @@ Eight answers break a MUST of the specification on purpose:
   requested (larger) size and contains data from the snapshot (or original
   volume)" ([CreateVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume)). A volume of SINGLE_NODE_READER_ONLY is refused
   in that case instead ([question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range)).
-- The node answers Internal to NodeStageVolume, NodeUnstageVolume,
-  NodePublishVolume and NodeUnpublishVolume on a volume that does not
-  exist, where each of their tables gives NotFound
+- On a volume that does not exist, the node answers Internal to
+  NodeStageVolume, and FailedPrecondition to NodePublishVolume, whose
+  staging path is no mount, where each of their tables gives NotFound
   ([NodeStageVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodestagevolume-errors)). The node
   sends the appliance no request, and cannot tell a missing volume from a
   target it cannot reach ([rule_csi_call_on_missing_object_answers_not_found](#rule_csi_call_on_missing_object_answers_not_found), [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).
+  NodeUnstageVolume and NodeUnpublishVolume answer OK when nothing of the
+  volume is at their path, as the specification asks.
+- In the iSCSI build, CreateVolume takes a request whose mount
+  capabilities name several file system types, and makes a volume of one
+  type: ext4 when a capability names it or names none, and otherwise the
+  first type of the request that the build supports. It passes over a
+  type that the build does not support when another capability names a
+  supported one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). The specification says of the capabilities of
+  the request that the plugin "MUST provision a volume that will satisfy
+  ALL of the capabilities specified in this list", and that "If ANY of
+  the specified volume capabilities are not supported by the SP, the call
+  MUST return the appropriate gRPC error code"
+  ([CreateVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume), `volume_capabilities`; [rule_csi_missing_or_unsupported_field_answers_invalid_argument](#rule_csi_missing_or_unsupported_field_answers_invalid_argument)). Kubernetes gives
+  every capability of a request one type, and sends no CreateVolume with
+  several types. A stage whose capability names another supported type
+  mounts the volume with the type that it holds. A capability that names a
+  type that the build does not support answers InvalidArgument at
+  ControllerPublishVolume, and FailedPrecondition at NodeStageVolume.
 
 Two answers do not follow a SHOULD:
 
@@ -16611,7 +17397,7 @@ break a rule: the publish to a second node, as said above, the publish
 over a damaged staging mount, which breaks
 [rule_csi_repeated_call_answers_as_the_first](#rule_csi_repeated_call_answers_as_the_first) until kub-testing T26 ([question 112](#112-td_plugin_node_publish_damaged_staging_mount_check_later)), and the repeated
 CreateVolume from a snapshot that the plugin did not name, which breaks the
-same rule until the later record of kub-testing T27 ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)). A call on a snapshot sent before the pool's list shows it can get three answers that the specification does not allow: a DeleteSnapshot that answers OK while the snapshot stays, a ListSnapshots by its ID that answers an empty list, and a CreateSnapshot that makes a second snapshot of a name that another volume has. They are accepted as a risk, and a separate record addresses one that testing shows ([risk 34](#risks), [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted), kub-testing T29). The reset breaks no rule, but
+same rule until the later record of kub-testing T27 ([question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)). A call on a snapshot sent before the pool's list shows it can get three answers that the specification does not allow: a DeleteSnapshot that answers OK while the snapshot stays, a ListSnapshots by its ID that answers an empty list, and a CreateSnapshot that makes a second snapshot of a name that another volume has. They are accepted as a risk, and a separate record addresses one that testing shows ([risk 34](#risks), [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted), kub-testing T29). ListSnapshots leaves out a snapshot whose name ends in a space, which a person or another tool makes on JovianDSS, where the specification asks for "all snapshots on the storage system". JovianDSS neither reads nor deletes such a snapshot by its name, so no ID of it serves the other calls, which [rule_csi_list_snapshots_returns_every_snapshot](#rule_csi_list_snapshots_returns_every_snapshot) asks as well. The case is declared under [risk 14](#risks), and is not counted among the nine ([question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space), kub-testing T30). A snapshot whose own or parent volume name exceeds the 128-byte ID limit is likewise omitted until the operator renames the object on JovianDSS ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)). The reset breaks no rule, but
 it can make two csi-sanity tests fail. So compatibility waits on its fix
 ([Decision](#decision)).
 
@@ -16626,7 +17412,7 @@ it can make two csi-sanity tests fail. So compatibility waits on its fix
 
 | | |
 |---|---|
-| Requirement | the plugin answers InvalidArgument to a request with a required field missing. It answers the same to a request with a field it does not support, such as an access mode it does not offer. Four calls answer otherwise: three as their own sections of the specification give, and GetCapacity as the fields of its request imply. GetCapacity answers OK with an available capacity of 0 to a capability the build does not support, since it reports "the capacity of the storage that can be used to provision volumes that satisfy ALL of the specified `volume_capabilities`" ([GetCapacity](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#getcapacity); [question 94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers_zero)). ValidateVolumeCapabilities answers a capability it does not support with OK and no confirmation ([rule_csi_validate_confirms_only_supported_capabilities](#rule_csi_validate_confirms_only_supported_capabilities)). NodePublishVolume answers FailedPrecondition when it lacks its staging path ([NodePublishVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodepublishvolume-errors), "Staging target path not set"). The tables of NodeStageVolume and NodePublishVolume also give FailedPrecondition to "capabilities not supported by the volume" ("Exceeds capabilities"). The node calls answer FailedPrecondition to a capability that the build does not support, as those tables give, and ControllerPublishVolume answers InvalidArgument, as the Error Scheme gives ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). |
+| Requirement | the plugin answers InvalidArgument to a request with a required field missing. It answers the same to a request with a field it does not support, such as an access mode it does not offer. Four calls answer otherwise: three as their own sections of the specification give, and GetCapacity as the fields of its request imply. GetCapacity answers OK with an available capacity of 0 to a capability the build does not support, since it reports "the capacity of the storage that can be used to provision volumes that satisfy ALL of the specified `volume_capabilities`" ([GetCapacity](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#getcapacity); [question 94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers_zero)). ValidateVolumeCapabilities answers a capability it does not support with OK and no confirmation ([rule_csi_validate_confirms_only_supported_capabilities](#rule_csi_validate_confirms_only_supported_capabilities)). NodePublishVolume answers FailedPrecondition when it lacks its staging path ([NodePublishVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodepublishvolume-errors), "Staging target path not set"). The tables of NodeStageVolume and NodePublishVolume also give FailedPrecondition to "capabilities not supported by the volume" ("Exceeds capabilities"). The node calls answer FailedPrecondition to a capability that the build does not support, as those tables give, and ControllerPublishVolume answers InvalidArgument, as the Error Scheme gives ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). CreateVolume of the iSCSI build departs from the rule on purpose in one case: it passes over a file system type that the build does not support when another capability of the request names a supported one, and makes the volume ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). |
 | Checked against | [specification, Error Scheme](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#error-scheme); csi-sanity's "should fail when no … is provided" tests |
 
 #### rule_csi_error_status_message_describes_the_failure
@@ -16682,7 +17468,7 @@ it can make two csi-sanity tests fail. So compatibility waits on its fix
 
 | | |
 |---|---|
-| Requirement | ValidateVolumeCapabilities, ControllerPublishVolume and CreateVolume from a source answer NotFound for a volume or source that does not exist. ControllerUnpublishVolume answers OK, as the specification recommends for a volume that can be regarded as unpublished ([question 23](#23-td_plugin_ctrl_unpublish_of_missing_volume_answers_ok)). The tables of the node calls give NotFound to a volume that does not exist as well. The node sends the appliance no request, so it cannot tell a missing volume from a target it cannot reach, and answers Internal. The rule holds for the controller's calls. |
+| Requirement | ValidateVolumeCapabilities, ControllerPublishVolume and CreateVolume from a source answer NotFound for a volume or source that does not exist. ControllerUnpublishVolume answers OK, as the specification recommends for a volume that can be regarded as unpublished ([question 23](#23-td_plugin_ctrl_unpublish_of_missing_volume_answers_ok)). The tables of the node calls give NotFound to a volume that does not exist as well. The node sends the appliance no request, so it cannot tell a missing volume from a target it cannot reach: NodeStageVolume answers Internal, NodePublishVolume FailedPrecondition, and the unstage and the unpublish OK. The rule holds for the controller's calls. |
 | Checked against | [CreateVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume-errors) ("Source does not exist"), [ControllerPublishVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#controllerpublishvolume-errors), [ValidateVolumeCapabilities Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#validatevolumecapabilities-errors) |
 
 #### rule_csi_publish_to_missing_node_answers_not_found
