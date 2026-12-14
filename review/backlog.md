@@ -279,9 +279,18 @@ four important findings of the same branch review are fixed (`aa7d075`,
     that exists, a nil dereference on a failed read (C8).
 60. `pkg/controller/listers.go:196`, `:242`: ListVolumes reads a nil
     snapshot descriptor for a clone of a snapshot made by hand (C9).
-61. `pkg/driver/nfs_driver.go:589`: NFS DeleteSnapshot deletes the snapshot
-    without reading its clones, and the appliance deletes the clones with
-    it: restored volumes are destroyed (D15).
+61. <a id="d15"></a>**D15. Preserve NFS volumes when their source snapshot is deleted.**
+    Open for the NFS ADR. The NFS driver sends the NAS snapshot DELETE
+    before checking for dependent clones. On the tested JovianDSS v4
+    appliance, that request returned HTTP 204 and removed the snapshot,
+    its clone and the clone's NFS share. [Driver](../pkg/driver/nfs_driver.go)
+    · [Original finding](2026-11-24-master-review-and-live-cycles.md#2b-data-loss)
+
+    Verify the fix by creating a new volume from an NFS snapshot. Deleting
+    that snapshot must preserve the new volume, its data and
+    its share. Cover a failed dependency lookup and a snapshot without
+    clones. The NFS ADR will decide how the driver enforces this and which
+    CSI status it returns when clones exist. [Scope decision](../docs/adr/0003-iscsi-csi-operational-compliance.md#158-td_plugin_nfs_snapshot_clone_protection_deferred_to_nfs_adr)
 62. `pkg/driver/iscsi_driver.go:529`, `pkg/driver/nfs_driver.go:605`: when
     a snapshot delete is refused for its clones, DeleteSnapshot deletes
     every clone whose name starts with `s`, by the first letter alone. New.

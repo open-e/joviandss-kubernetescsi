@@ -742,7 +742,8 @@ later. Three of the eight came after the costs were counted, and add no work. At
 which the Decision took in afterwards. A rough count of the items of
 [What changes](#what-changes) puts the work as decided at about 3,600
 lines, 10 days and 5 cycles. Stage 3, the names and IDs, adds about 550
-lines, a day and a half and a cycle of its own. The node check adds about
+lines, a day and a half and a cycle to check the new names and IDs after
+stage 8 ([Q161](#161-td_lab_csi_sanity_starts_after_stage_8)). The node check adds about
 150 lines and half a day. The answers of questions 59 to 67 and 78 add
 about 300 lines and a day: the grow, the real source of a listed volume,
 the waits, the commands that stop with their call, and the check of a
@@ -762,8 +763,8 @@ day: the tries of a snapshot's search and of the read of a new snapshot,
 and the logins in rounds. The answers of questions 139 to 148 add about
 200 lines and half a day: the list's check of a snapshot's name and its
 volume's, the mount with the type that the disk holds, the anchored
-search, the check of a mount's owner before each unmount, and the type
-chosen for several and its key in the volume context. Question 142 takes
+search and the check of a mount's owner before each unmount. Q150 replaces
+the proposed filesystem selection with a check for conflicting types. Question 142 takes
 the read of the whole pool out.
 
 #### aopt_plugin_iscsi_repair_each_call_in_place
@@ -924,7 +925,7 @@ from a MUST of CSI v1.9.0 on purpose, and two from a SHOULD.
 capability where a request gives none, and the access mode SINGLE_NODE_WRITER
 where a capability gives none
 (questions [31](#31-td_plugin_ctrl_validate_volume_capabilities_missing_capability_takes_default) and [89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type)).** **A repeated NodeStageVolume or
-NodePublishVolume that differs from what is mounted only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, the file system type that the capability of a stage names, and anything but read-only for a publish,
+NodePublishVolume that differs from what is mounted only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, and anything but read-only for a publish,
 answers OK ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds), [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)).** **A call on a volume that an earlier release named
 `vp_`, `vb_` or `vs_`
 answers as for one that does not exist, so a delete of it answers OK and
@@ -946,12 +947,11 @@ staging path is no mount, where the specification asks for NotFound. The
 node sends the appliance no request, and cannot tell a missing volume from
 a target it cannot reach. NodeUnstageVolume and NodeUnpublishVolume answer
 OK when nothing of the volume is at their path, as the specification asks
-([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).** **A CreateVolume
-of the iSCSI build whose capabilities name several file system types makes
-one volume: of ext4 when a capability names ext4 or names no type, and
-otherwise of the first type in the request that the build supports. It
-passes over a type that the build does not support, where the
-specification asks for an error ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)).** **A volume of a
+([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).** **The iSCSI build supports only ext4.
+A mount capability may request ext4 or omit the type. CreateVolume may
+clone a snapshot of unknown filesystem. NodeStageVolume checks the disk
+and rejects an existing non-ext4 filesystem before mounting or changing it
+([Q164](#164-td_plugin_iscsi_ext4_only)).** **A volume of a
 single-node mode is published to every pod of its node that shares its claim
 ([question 85](#85-td_plugin_node_single_node_volume_published_to_every_pod_of_its_node)), and DeleteVolume refuses a volume that has snapshots, where the
 specification asks a plugin to treat volumes as independent of their
@@ -1230,7 +1230,7 @@ The decided questions shape the delivery:
 - [question 75](#75-td_plugin_ctrl_publish_to_second_node_left_for_later): a publish to a second node is left for later, with the later record on target access (kub-testing T21).
 - [question 76](#76-td_plugin_driver_volume_resize_method_added): the driver gains a method that sets a volume's size, and CreateVolume grows a volume made from a source with it.
 - [question 77](#77-td_plugin_node_stage_discovery_dropped): NodeStageVolume runs no discovery. What changes lists the commands that a stage and an unstage run.
-- [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists): a repeated NodeStageVolume or NodePublishVolume that differs from what is mounted answers AlreadyExists, unless it differs only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, and anything but read-only for a publish. Question 141 later takes the file system type of a stage out of the comparison.
+- [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists): a repeated NodeStageVolume or NodePublishVolume that differs from what is mounted answers AlreadyExists, unless it differs only in what the node does not compare: the mount flags of a stage, but for `ro` and `rw` among them, and anything but read-only for a publish. For iSCSI, an omitted type and ext4 are compatible under [Q164](#164-td_plugin_iscsi_ext4_only).
 - [question 79](#79-td_plugin_driver_plain_name_takes_proxmox_plugin_test): a name is plain by the Proxmox plugin's test, which takes the letters of any script. Question 80 later sets this aside.
 - [question 80](#80-td_plugin_driver_plain_name_ascii_only): a name is plain when it holds only ASCII letters and digits, `_` and `-`, and is sanitized as in the Proxmox plugin.
 - [question 81](#81-td_plugin_node_stage_grows_file_system_to_device): NodeStageVolume grows a file system that is smaller than its device, so that a volume made from a source shows its size.
@@ -1255,10 +1255,10 @@ The decided questions shape the delivery:
 - [question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage): from stage 1 on, NodeStageVolume starts by checking whether its staging path holds its volume mounted already, and answers OK with no command run. Question 103 later unmounts a mount whose device is gone, and stages again. The item of stage 1 answers Internal when the mount of the volume is corrupted or turned read-only by itself.
 - [question 101](#101-td_lab_plugin_works_on_pool_of_its_own): the lab works on `Pool-3`, a pool of its own, so that no volume of a Proxmox cluster is listed or deleted there.
 - [question 102](#102-td_plugin_ctrl_snapshot_size_kept_and_block_multiple_sizes_documented): a snapshot reports its volume's size, as today. The guides say to ask for sizes that the block size divides, since a volume made from a snapshot of a decimal-sized claim needs a larger claim.
-- [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device): a mount at the staging path with no block device behind it is the volume's stale mount; NodeStageVolume unmounts it and stages again, from stage 5 on for `xfs` and for a session that came back. A mount of another device that exists answers AlreadyExists, and so does a mount of major 0, as of btrfs, that is not the volume's.
+- [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device): a mount at the staging path with no block device behind it is the volume's stale mount; NodeStageVolume unmounts it and stages again, from stage 5 on for a session that came back. A mount of another device that exists answers AlreadyExists, and so does a mount of major 0, as of btrfs, that is not the volume's.
 - [question 104](#104-td_plugin_node_read_only_mount_not_grown): the stage grows no read-only mount, by the access mode or by the mount flag `ro`; a volume larger than its source whose mount flags hold `ro` is made, and its pod sees the size of its source.
 - [question 105](#105-td_plugin_volume_size_rounded_to_configured_block_size): the iSCSI build gains the setting `blocksize`, 64 KiB by default, sends it with every volume create, and rounds a volume's size up to whole blocks of it, or, when a volume made from a source grows, of the source's own block.
-- [question 106](#106-td_plugin_node_xfs_mounted_with_nouuid): the node mounts an XFS file system with `nouuid`, so that a volume made from a volume or from a snapshot stages beside its source, and a stale mount's volume stages again. Question 141 later gives the option by the type that the disk holds.
+- [question 106](#106-td_plugin_node_xfs_mounted_with_nouuid): the XFS mount option is deferred with XFS support under [Q164](#164-td_plugin_iscsi_ext4_only).
 - [question 107](#107-td_plugin_node_stage_with_session_left_fails_until_stage_5): stage 1 keeps counting a login refused for a session that exists as a failure. Until stage 5 logs out at unstage, a pod that starts again on its node is not staged there; the gap is accepted, since every stage is tested once it is applied.
 - [question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5): the node waits for the disk, and checks that it reads before the format, from stage 5 on; until then the window of a format stays on the lab. Question 113 later answers DeadlineExceeded or Canceled to a read that does not end in time.
 - [question 109](#109-td_plugin_no_release_during_or_right_after_implementation): no release goes to users while the stages are implemented, nor right after; the gaps between the stages stay on the lab.
@@ -1276,32 +1276,50 @@ The decided questions shape the delivery:
 - [question 121](#121-td_plugin_driver_source_snapshot_named_like_volume_deleted_with_its_volume): DeleteVolume of a volume made from a snapshot in a volume's form, `v`, lower-case letters or none, and `_`, deletes that snapshot too, whoever made it. When other volumes were made from it, the snapshot stays, the call answers FailedPrecondition, and its retry answers OK. An origin is read whole.
 - [question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules): a snapshot ID with a character that JovianDSS does not take in a snapshot's name, and a source volume ID of ListSnapshots with one that it does not take in a volume's name, are IDs the plugin cannot have made, answered with no request. The functions that give a name its ID and read an ID are in `pkg/common/ids.go`.
 - [question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path): when the bind of a NodePublishVolume fails, and the target path was no mount before the call, the call unmounts what it left there and removes the path, whoever made it, with a time of its own. A retry starts from nothing.
-- [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out): NodeUnstageVolume unmounts the staging path in attempts a second apart, `--unmountattempts` of them, 16 by default, and logs the processes that hold the mount after each that fails. When all fail, the iSCSI build logs out all the same and answers Internal. Question 147 later limits the attempts and the logout to a mount verified as the requested volume.
-- [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs): the iSCSI build supports the file system types ext3, ext4 and xfs, and a capability that names none, as ext4. Every call that checks a capability refuses another type, and NodeStageVolume refuses a disk that holds one, before its mount. Other types are left to kub-testing T28. Question 148 later has CreateVolume pass over such a type when another capability of its request names a supported one.
+- [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out): NodeUnstageVolume unmounts the staging path in attempts a second apart, `--unmountattempts` of them, 16 by default, and logs the processes that hold the mount after each that fails. When all fail, the iSCSI build logs out all the same and answers Internal. Question 147 later limits the attempts and the logout to a mount verified as the requested volume. [Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path) counts only refusals toward the iSCSI limit.
+- [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs): [Q164](#164-td_plugin_iscsi_ext4_only) narrows the iSCSI filesystem list to ext4. An empty mount type is accepted.
 - [question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named): the NFS build's DeleteSnapshot deletes only a snapshot whose name is in a form that the plugin gives a snapshot, and answers FailedPrecondition to any other, until the record on the NFS build. The iSCSI build deletes it.
 - [question 127](#127-td_plugin_five_untested_answers_get_unit_tests_and_three_a_lab_step): each of five answers that nothing tested gets a unit test in stage 7, and the three that the lab can bring about, the deletes of snapshots made by hand and of a clone's intermediate snapshot, get Testing step 34 too.
 - [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8): the unit tests of every item are written in a stage 7 of their own, which first changes two lines of `pkg/node/targetapi.go` and the targets of the `Makefile` so that the node's tests run; the documents become stage 8.
 - [question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group): every command of the node starts in a process group of its own, and a call whose time runs out kills the group, so that a child such as `fsck`'s checker stops with its command. The mount library gets a runner of the node's own. Question 138 later names the zombies that the children of a killed command become as an unsolved issue left for later.
-- [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared): the four calls the plugin does not offer answer Unimplemented with a message that names the call and its capability; a content source of neither type answers InvalidArgument; the node's Internal for a missing volume is the eighth departure. Question 148 later adds a ninth.
+- [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared): the four calls the plugin does not offer answer Unimplemented with a message that names the call and its capability; a content source of neither type answers InvalidArgument; the node's Internal for a missing volume is the eighth departure. The ninth departure is the snapshot source whose filesystem mismatch is first detected at stage (Q150).
 - [question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only): a reader-only stage of a disk that holds no file system formats it with the node's own `mkfs`, and then mounts it read-only, so a new empty volume stages whatever its mode, and is formatted once.
 - [question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash): NodeUnstageVolume logs out of the one target whose whole name is the node's prefix, from the new flag `--iqnprefix`, `:` and the hash of the volume ID; the stage refuses a target of another name.
 - [question 133](#133-td_plugin_never_promotes_clone_outside_promote_named_in_risks): the plugin never promotes a clone, and its unused request of a promote goes; a promote made by someone else is named under risk 14, and the calls keep their answers.
 - [question 134](#134-td_docs_review_wording_worked_in_outside_decided_questions): the corrections of wording of the twelfth review are worked in outside the decided questions, which stay as decided.
 - [question 135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart): ListSnapshots with a snapshot ID and CreateVolume from a snapshot search again, 7 tries in all, 1 s apart, before they answer that the snapshot does not exist. DeleteSnapshot searches once: a search that finds nothing means that the snapshot is deleted. CreateSnapshot reads its new snapshot at its own path, with the tries. Question 145 later lets ListSnapshots search once as well.
-- [question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds): from stage 5, NodeStageVolume makes the node record of every address first, in which the first login to an address that does not answer gives up after one `login_timeout`, 15 s by default, and tries the logins in 7 rounds at most, 1 s apart. When none succeeds, it answers Internal, naming each address.
+- [question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds): from stage 5, NodeStageVolume makes the node record of every address first, in which the first login to an address that does not answer gives up after one `login_timeout`, 15 s by default, and tries the logins in 7 rounds at most, 1 s apart. When none succeeds, it answers Internal, naming each address. [Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal) now requires completing the round after a successful login.
 - [question 137](#137-td_plugin_node_command_waiting_in_kernel_outlives_call_left_for_later): a command that waits in the kernel cannot be stopped. Its call answers past its deadline and keeps the lock of the volume, and a retry answers Aborted. This document leaves it unsolved, for later (kub-testing T32).
 - [question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later): the children of a command that the node kills stay zombies until the node pod restarts. This document leaves them unsolved, for later (kub-testing T33).
 - [question 139](#139-td_plugin_ctrl_failed_grow_cleanup_deletes_source_snapshot_named_like_volume): when a volume made from a snapshot fails to grow, CreateVolume deletes it as any volume is deleted. A source snapshot whose name is in a volume's form is taken for an intermediate snapshot, and goes with it.
 - [question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space): ListSnapshots leaves out a snapshot whose name ends in a space, which only a person or another tool makes on JovianDSS. The answers of the other calls for one are declared under risk 14.
-- [question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds): NodeStageVolume mounts a disk that holds ext3, ext4 or xfs with the type that it holds, whatever type the capability names, and mounts every xfs disk with `nouuid`. The capability's type says only how an empty disk is formatted. A repeated stage no longer compares the type. Question 148 later has the volume context name the type of that format for a volume whose request named several.
+- [question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds): the node checks the existing filesystem. [Q164](#164-td_plugin_iscsi_ext4_only) limits staging and first format to ext4.
 - [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name): existing snapshots and source volumes use their exact appliance names as IDs. When either name exceeds 128 bytes, the operator renames the object outside CSI before using it. A hash-form ID gets the same name lookup as any other ID. Question 159 later finds that JovianDSS cannot rename a snapshot, so the rename holds for a volume alone.
 - [question 143](#143-td_plugin_ctrl_repeated_delete_snapshot_of_shared_id_deletes_next_one_declared): a DeleteSnapshot of an ID that two snapshots share deletes one of them, and a repeat of the call deletes the second too. DeleteSnapshot does not refuse such an ID. Only snapshots that the plugin did not make share one, and the repeat is declared under risk 14.
 - [question 144](#144-td_plugin_driver_snapshot_search_anchored_once_recordings_show_it_exact_compare_kept): the search for a snapshot is sent as `^name$`, with each `.` of the name escaped, once the recordings show that JovianDSS takes it. Until then the name is sent as it is. In either case the plugin acts only on an entry whose name is exactly the name asked for.
 - [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted): ListSnapshots with a snapshot ID searches once, and a search that finds nothing answers an empty list. A call on a snapshot sent before the pool's list shows it can get three wrong answers: a DeleteSnapshot that answers OK while the snapshot stays, an empty list, and a second snapshot of a name that another volume has. They are accepted as a risk. A separate record addresses one that testing shows, and a test of its own looks for the third.
-- [question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name): a saved snapshot handle addresses the snapshot whose physical name equals the entire handle, including after upgrade.
-- [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount): before each unmount, the iSCSI unstage checks that the visible mount belongs to the requested volume, and leaves the mounts of other volumes at the staging path. When the mount on top is another volume's, or its owner cannot be told, it answers an error and unmounts nothing.
-- [question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported): a CreateVolume whose capabilities name several file system types is not refused for that. The volume is ext4 when a capability names ext4 or none, and otherwise takes the first type of the request that the build supports. A type that the build does not support refuses the request only when no capability names a supported one. The volume context carries the choice to the node, which formats an empty disk with it. This is the ninth departure from a MUST.
+- [question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name): a saved snapshot handle addresses the snapshot whose physical name equals the entire handle, including after upgrade. When that snapshot is supplied to `CreateVolume`, it is the source of a new volume ([Q160](#160-td_docs_create_volume_from_snapshot_terminology)).
+- [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount) requires an ownership check before each iSCSI unmount of a live device. If a foreign mount hides the requested volume or its owner cannot be identified, the node stops. If it verifies the requested volume is absent, it completes that volume's target cleanup.
+- [question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported): the earlier decision selected one filesystem for a request with conflicting types. [question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types) supersedes that selection.
+- [question 149](#149-td_plugin_ctrl_list_snapshots_by_id_uses_one_exact_name_search): Q145 applies the exact-name lookup to every snapshot ID, including the `sx_` form.
+- [question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types): the iSCSI controller rejects conflicting filesystem types. A volume made from a snapshot of unknown type fails at stage if the disk contains a non-ext4 filesystem, including when the type is omitted ([Q164](#164-td_plugin_iscsi_ext4_only)).
+- [Q151](#151-td_plugin_node_stage_honors_snapshot_create_filesystem) previously required a stored filesystem choice for snapshot-backed volumes. [Q164](#164-td_plugin_iscsi_ext4_only) makes ext4 the only choice.
+- [Q152](#152-td_plugin_cli_create_volume_requests_mount_access) keeps the CLI's create command working by requesting mount access with the filesystem type unspecified.
+- [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount) applies first-stage formatting to a writer whose mount options select `ro`. The node formats the blank disk once and mounts it read-only.
+- [Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path) requires one iSCSI unstage call to remove every mount of the requested volume at its staging path. Only refused unmount attempts count toward the configured limit.
+- [Q155](#155-td_plugin_node_unstage_returns_internal_when_mount_ownership_blocks_cleanup) selects `Internal` when a foreign mount covers the requested volume or the node can establish neither ownership nor the stale-mount condition of Q156.
+- [Q156](#156-td_plugin_node_unstage_unmounts_stale_mount_without_block_device) treats a visible mount at the requested staging path as the volume's stale mount when its block device is confirmed gone. The node unmounts it and continues cleanup.
+- [Q157](#157-td_plugin_node_failed_stage_cleans_up_its_own_sessions_and_records) requires a failed stage to log out the sessions it opened and delete the records it created before the mount failed.
+- [Q158](#158-td_plugin_nfs_snapshot_clone_protection_deferred_to_nfs_adr) assigns NAS snapshot clone protection to the NFS ADR under [D15](../../review/backlog.md#d15).
 - [question 159](#159-td_plugin_driver_snapshot_name_over_128_bytes_has_no_id): JovianDSS cannot rename a snapshot. A snapshot whose name has more than 128 bytes cannot be used through CSI, and step 34 checks only that it stays off the list.
+- [Q160](#160-td_docs_create_volume_from_snapshot_terminology) uses “create a new volume from a snapshot” for the CSI operation.
+- [Q161](#161-td_lab_csi_sanity_starts_after_stage_8) schedules the first `csi-sanity` run of the repaired plugin after stage 8 documentation is complete.
+- [Q162](#162-td_docs_checker_preserves_verbatim_quotations) applies the wording check to the author's prose and preserves quoted decisions.
+- [Q163](#163-td_docs_kub_testing_registry_verified) records the check of the snapshot, unstage and filesystem entries in `kub-testing`.
+- [Q164](#164-td_plugin_iscsi_ext4_only) limits iSCSI to ext4. Additional filesystems are deferred to a follow-up ADR under T28.
+- [Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal) requires a login attempt at every prepared portal. Any successful login allows staging to proceed using one verified device path.
+- [Q166](#166-td_plugin_node_stage_attempts_mount_when_filesystem_is_unspecified) applies to an existing ext4 filesystem under [Q164](#164-td_plugin_iscsi_ext4_only) when the request omits the type. A mount error fails the stage.
+- [Q167](#167-td_plugin_iscsi_publish_context_carries_filesystem_type) sends the publish request's filesystem type to the node in `publish_context["fs_type"]`. An omitted type is sent as `"undefined"`.
 
 ## What changes
 [What_changes](#what-changes)
@@ -1309,7 +1327,7 @@ The decided questions shape the delivery:
 Deliver the work as one series of commits, in eight stages. Before the first
 commit, run a real volume in a pod on the current code ([Testing](#testing) step 14), so
 that what ADR 0002 left on the node is on record. Stage 1 makes the three
-urgent fixes, and csi-sanity's node preset runs from it on. Stage 2 removes
+urgent fixes, including removal of the directory that blocked the node preset. Stage 2 removes
 the leftovers while their diffs still apply. Stage 3 changes the names and
 the IDs. Keep its commits together: a release cut later holds all of them
 or none, since the lookup of a snapshot rests on the search of the pool,
@@ -1317,7 +1335,8 @@ and a release with only some of them strands what it made ([risk 10](#risks)). S
 one finding or one call to a commit. Stage 6 sets the timeouts and the
 manifests. Stage 7 writes the unit tests of every item, with the change
 of code that lets the node's tests run ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)). Stage 8 writes the
-documents. No release goes to users while
+documents. Start `csi-sanity` after stage 8 is complete
+([Q161](#161-td_lab_csi_sanity_starts_after_stage_8)). No release goes to users while
 the stages are implemented, nor right after them ([question 109](#109-td_plugin_no_release_during_or_right_after_implementation)).
 
 Stages 1, 5 and 6 serve the operational stage. Stages 3 and 4 serve
@@ -1385,7 +1404,7 @@ fails the same way. After this item the stage does these steps:
    `IsMountPoint`, find whether it holds this volume, and run no command. Read the major and minor numbers of the mount
    from `/proc/self/mountinfo` (the mount library's `ParseMountInfo`,
    k8s.io/mount-utils v0.30.0, `mount_helper_unix.go:96`). Where mounts are
-   stacked at the path, as today's code can leave them, take the last entry,
+   stacked at the path, take the last entry,
    the one on top. Compare them with
    the `st_rdev` of the device that
    `/host/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` points to, for
@@ -1420,9 +1439,7 @@ fails the same way. After this item the stage does these steps:
    another call has mounted there meanwhile. With none, go on with step 3
    ([question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)). A session that came back under another device
    logs in again only from stage 5 on, which takes exit status 15 as
-   success; until then such a stage answers Internal. A stale mount of the
-   type `xfs` stages again only from stage 5 on, which mounts it with
-   `nouuid` while a pod still holds the old one ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)).
+   success. Until then such a stage answers Internal.
    When a block device is still behind the mount, answer AlreadyExists, and
    name it. Today a stage sent again after
    one that succeeded answers OK only because a login refused for an
@@ -1460,7 +1477,7 @@ command, and the staging path holds no mount; a stage sent again after one
 that succeeded answers OK and runs no `iscsiadm` command ([Testing](#testing)
 steps 14, 15 and 23); a staging path that holds a mount whose device is
 gone is unmounted and staged again ([Testing](#testing) step 30), from stage 5 on
-for the type `xfs`, and for a session that came back under another device,
+for a session that came back under another device,
 which the unit tests of stage 5 show; one that holds another device that
 exists, or a mount of major 0 that is not the volume's, answers
 AlreadyExists, which the item's unit tests show, as they show the Internal of a corrupted mount of the volume's own device, of a file system turned read-only by itself, and of a failed unmount; a volume staged again on
@@ -1568,7 +1585,8 @@ In the same commit, set the static volume of the three examples,
 `v_pv-test`. No call reads `vp_` after this commit: such a volume would be
 answered as one with a made-up ID, so ControllerPublishVolume would answer
 NotFound and DeleteVolume OK, and leave the zvol. The NFS build shares the
-controller. Stage 8 rewrites the guides that tell a user to name a volume
+controller. In the two iSCSI static PV examples, change `fsType` to
+ext4 for [Q164](#164-td_plugin_iscsi_ext4_only). Stage 8 rewrites the guides that tell a user to name a volume
 `vp_`.
 
 What must hold: every CSI name of 1 to 128 bytes gives a name that reads
@@ -1952,8 +1970,8 @@ controller and the node check one list ([question 84](#84-td_plugin_publish_and_
 SINGLE_NODE_WRITER and SINGLE_NODE_READER_ONLY. The NFS build's list holds
 those and the multi-node modes. A capability of the block type is supported
 in neither build. In the iSCSI build a mount capability is supported only
-when its file system type is ext3, ext4 or xfs, or when it names none,
-which the mount library formats as ext4 ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). The NFS build
+when its file system type is ext4, or when it names none.
+On a verified blank disk the default format is ext4 ([Q164](#164-td_plugin_iscsi_ext4_only)). The NFS build
 formats nothing, and checks no type. A capability with neither a mount nor a block access type
 answers InvalidArgument in CreateVolume, ControllerPublishVolume,
 NodeStageVolume and NodePublishVolume, as a missing required field: the
@@ -1961,10 +1979,17 @@ specification says of the access type, "One of the following fields MUST be
 specified". ValidateVolumeCapabilities keeps the default of questions
 [31](#31-td_plugin_ctrl_validate_volume_capabilities_missing_capability_takes_default) and [89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type).
 
+In the same stage 4 change, update `GetVolumeCapability`
+(`pkg/controller/controllerplugin.go:1095`), which builds the request for
+`jdss-csi-cli controller createVolume`. Set the CSI access type to
+`mount` for both SINGLE_NODE_WRITER and SINGLE_NODE_READER_ONLY and leave
+`mount.fs_type` empty. The CLI then passes the same access-type check as
+any caller ([Q152](#152-td_plugin_cli_create_volume_requests_mount_access)).
+
 In CreateVolume (`:523-527`), answer InvalidArgument to a capability that is
-not supported, and name it; the iSCSI build judges the file system types
-of a request together, as given below. So does ControllerPublishVolume (`:874-910`),
-before it calls the driver ([bug_plugin_publish_and_stage_access_mode_not_checked](#bug_plugin_publish_and_stage_access_mode_not_checked)). In ValidateVolumeCapabilities (`:984-1035`),
+not supported and name it. The iSCSI build also checks the list of file
+system types as given below. ControllerPublishVolume (`:874-910`) checks
+the single capability it receives before it calls the driver ([bug_plugin_publish_and_stage_access_mode_not_checked](#bug_plugin_publish_and_stage_access_mode_not_checked)). In ValidateVolumeCapabilities (`:984-1035`),
 check each capability the same way. Confirm the capabilities of the request
 when all are supported. Otherwise confirm nothing, and name the first
 unsupported one in the message. In ValidateVolumeCapabilities only, check a
@@ -1986,57 +2011,33 @@ ControllerModifyVolume and ControllerGetVolume, which the plugin does not
 offer, answer Unimplemented with a message that names the call and the
 capability it lacks (`:1042`, `:1047`, `:1052`; [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).
 
-In the iSCSI build, CreateVolume judges the file system types of its mount
-capabilities together, and not one by one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). It checks the access type and the access mode of each
-capability first, as above. Then it chooses the type of the volume, in a
-new function `VolumeFsType` of `pkg/common/accessmodes.go`:
+The iSCSI controller checks that every mount capability in a request can
+use the same filesystem ([question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types)). Check each capability's access type, mode,
+and filesystem first. For comparing filesystem types in the list, count an
+omitted type as ext4, the existing formatting default. Multiple capabilities
+may specify different supported access modes and the same filesystem.
+If any filesystem is unsupported or the types conflict, apply the following
+outcomes regardless of list order:
 
-1. read the type of each mount capability, in the order of the request,
-   and take a capability that names none as one of ext4, the default;
-2. when ext4 is among the types, choose ext4;
-3. otherwise choose the first type that is ext3 or xfs, and pass over a
-   type that the build does not support;
-4. when no type is ext3, ext4 or xfs, answer InvalidArgument, and name
-   the types of the request.
+- CreateVolume returns InvalidArgument, names the offending types, and makes
+  no volume or clone. Perform this check before the existing-volume lookup.
+- ValidateVolumeCapabilities returns OK without `confirmed` and names the
+  unsupported or conflicting types in its message.
+- GetCapacity returns OK with zero available bytes for the combination.
 
-So a request of xfs and of no type makes an ext4 volume, and so does one
-of xfs and ext4. One of xfs and ext3 makes an xfs volume, and one of ext3
-and xfs an ext3 volume. One of btrfs and xfs makes an xfs volume, and one
-of btrfs alone is refused. A request of one capability is judged as
-before.
+An empty list in GetCapacity places no capability restriction on capacity.
+The existing validation rules above still apply to missing fields in other
+RPCs. A request accepted by the list check follows the usual checks for
+that RPC. The NFS build keeps its existing capability checks.
 
-The node formats the disk, at its first stage, and a stage brings one
-capability. So CreateVolume tells the node the type that it chose. When
-the capabilities of the request do not all come to that type, it answers
-the type in the volume context, under the key `csi.joviandss.open-e.com/fstype`. Today the context is the
-map of the request's parameters itself (`:507`), which may be nil: copy
-the map, and set the key in the copy. When the capabilities all come to
-one type, answer no such key, and take a parameter of that name out of
-the copy, so that only the plugin's choice reaches the node under it.
-Kubernetes gives every capability of a request one type, so the volume
-context of its volumes stays what it is today, the parameters of their
-storage class. The plugin keeps no record of the list that made a volume.
-A repeated CreateVolume chooses from its own list, so the same request
-gets the same context. NodeStageVolume formats an empty disk with the
-type under the key ([impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)). A volume made from a source keeps the
-file system of its source, and the key serves only where its disk is
-empty.
+For a volume created from a snapshot, CreateVolume may provision the clone
+when the source filesystem is unknown. The node checks for ext4 on every
+existing disk, whether creation or staging requested ext4 or omitted the
+type. No filesystem field in `volume_context` or per-volume filesystem
+store is needed, including after a controller restart ([Q164](#164-td_plugin_iscsi_ext4_only)).
 
-ValidateVolumeCapabilities and GetCapacity keep the check of each
-capability. A type that the build does not support gets no confirmation,
-and an available capacity of 0, next to a supported type too: the node
-refuses a stage with such a capability, so no volume has every capability
-of that list. Several supported types in one request are confirmed
-together, and get the pool's free space, since the stage mounts a disk
-with the type that it holds, whatever type its capability names
-([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). The NFS build chooses no type, and answers the parameters as
-its volume context. A volume made from a list of several types lacks a
-capability of its request, and [What "compliant" means](#what-compliant-means) declares that departure.
-
-What must hold: [Testing](#testing) step 5; the type chosen for each of
-the lists above, the key in the volume context where the types of a
-request differ, and no key where they agree, which the item's unit tests
-show.
+Testing step 5 checks all three controller responses and that an invalid
+create issues no storage request to create or clone a volume.
 
 [rule_csi_every_call_answers_with_a_status](#rule_csi_every_call_answers_with_a_status), [rule_csi_error_status_message_describes_the_failure](#rule_csi_error_status_message_describes_the_failure), [rule_csi_missing_or_unsupported_field_answers_invalid_argument](#rule_csi_missing_or_unsupported_field_answers_invalid_argument) and [rule_csi_validate_confirms_only_supported_capabilities](#rule_csi_validate_confirms_only_supported_capabilities) are the rules it meets. Its diff is under [Code segments](#code-segments).
 
@@ -2485,6 +2486,12 @@ timeout.
 context when `iscsi.port` is 0. What must hold: no publish context holds
 the port 0.
 
+On every successful iSCSI publish, also set `publish_context["fs_type"]`
+from the validated `volume_capability.mount.fs_type` of this request.
+When the caller leaves it empty, send the literal string `"undefined"`.
+This key belongs to the controller's publish response. Kubernetes forwards
+the map to the node ([Q167](#167-td_plugin_iscsi_publish_context_carries_filesystem_type)).
+
 Its findings break no rule. Its diff is under [Code segments](#code-segments).
 
 #### impl_plugin_ctrl_lock_per_volume_taken
@@ -2558,14 +2565,15 @@ anything or formats anything ([Testing](#testing) steps 5, 8 and 9).
 [bug_plugin_node_stage_or_publish_repeated_with_other_capability_answers_ok](#bug_plugin_node_stage_or_publish_repeated_with_other_capability_answers_ok); [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)). In
 `ISCSiStageVolume` (`pkg/node/iscsi_stage.go:101-122`), keep the node record
 and go on when the login is refused because a session exists: `iscsiadm`
-then exits with status 15, `ISCSI_ERR_SESS_EXISTS`. The command that makes
-the node record exits 0 then, and writes the record again from the
-defaults (open-iscsi 2.1.10, `usr/iscsiadm.c:1068-1090`); take a status 15
-of it as success too, should another release of open-iscsi answer it.
-The rewrite also resets what an operator set in the record with
-`-o update`, which matters once targets take CHAP per node (kub-testing
-T14). So the error
-of an `iscsiadm` command keeps its exit status. At the start of the stage,
+then exits with status 15, `ISCSI_ERR_SESS_EXISTS`. Track sessions and
+node records separately, by exact target and portal, under the volume lock.
+Before changing them, list what already exists and reuse existing records.
+Reissuing `-o new` can overwrite an operator's settings even when it exits
+0 (open-iscsi 2.1.10, `usr/iscsiadm.c:1068-1090`). Keep the exit status
+from each command. A session reported as already present is reused. Record
+each newly opened session and each new node record as the operation succeeds,
+including records made at portals where a later login fails.
+At the start of the stage,
 derive one wait context from the call's: the call's own deadline, or, for
 a call that carries none, 60 seconds ([question 73](#73-td_plugin_waits_without_call_deadline_last_60_seconds), [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). It
 bounds the wait for the device and the read of it below. A timer of 60
@@ -2599,15 +2607,14 @@ retry does not wait for it, and takes the lock of the volume as any retry
 does. A short read
 counts as a failure. When the read fails, answer Internal with the error,
 log out as a failed mount does, and format nothing. `blkid` answers a device it cannot open as it answers an empty
-one, and the library then formats it. The library keeps the decision to format a disk that is mounted writable, and the node's own `mkfs` formats the empty disk of a reader-only stage ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). A format after a read error stays a risk ([risk 23](#risks)); the disk's SCSI ID and size are left for later ([question 110](#110-td_plugin_node_format_left_to_mount_library_for_now), [question 111](#111-td_plugin_node_disk_scsi_id_and_size_checked_later)) ([bug_plugin_node_device_not_waited_for_after_login](#bug_plugin_node_device_not_waited_for_after_login), [question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5)).
+one, and the library then formats it. The library keeps the decision to format a disk that is mounted writable, and the node runs `mkfs` on a verified blank disk when either the access mode or the mount options require read-only access ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). A format after a read error stays a risk ([risk 23](#risks)); the disk's SCSI ID and size are left for later ([question 110](#110-td_plugin_node_format_left_to_mount_library_for_now), [question 111](#111-td_plugin_node_disk_scsi_id_and_size_checked_later)) ([bug_plugin_node_device_not_waited_for_after_login](#bug_plugin_node_device_not_waited_for_after_login), [question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5)).
 
 Before any command, look at the staging path, as stage 1 does: a mount of
 another device that exists answers AlreadyExists, a stale one is unmounted ([question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), and a corrupted mount of the volume's own device, or one whose file system turned read-only by itself, answers Internal, before any comparison or grow. When it is a mount of the volume's
 device, compare that mount with the request as well, as the node's mounter
-lists it (`List`, `/proc/mounts`). Leave its file system type out of the
-comparison. A disk that holds a file system is mounted with its own type,
-whatever type the capability names (step 3.4), so a stage whose capability
-names another type answers as the first did ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)).
+lists it (`List`, `/proc/mounts`). For a repeat stage of the requested
+volume, verify ext4 before accepting the mount or growing it. An existing
+mount of another filesystem returns FailedPrecondition and stays in place.
 Compare whether it is read-only with the request: read-only for
 SINGLE_NODE_READER_ONLY
 ([impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)), and for a
@@ -2617,8 +2624,9 @@ the library joins with commas: read each option of each flag, with the last
 of `ro` and `rw` winning, as the kernel does. The grow of step 3.5 and the
 comparison of a publish read the flags the same way. The refusal of
 [question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range) reads the access mode alone ([question 104](#104-td_plugin_node_read_only_mount_not_grown)). The
-library's own check of read-only, which decides whether it formats or
-repairs, takes a whole flag `ro` alone, and stays as it is. Answer OK
+library recognizes read-only only when it receives a standalone `ro`
+option. Pass it the effective setting as described in the
+[read-only stage](#impl_plugin_node_stage_mounts_reader_only_volume_read_only). Answer OK
 when it matches, and AlreadyExists, with what differs, when it does not.
 Leave the mount flags out of the comparison as well: the kernel lists a mount's
 options in its own form, and leaves out flags such as `defaults`, so a
@@ -2633,60 +2641,64 @@ The stage then does the steps of stage 1
    target, made with the node's prefix as the unstage makes it
    ([impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out), [question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)). The message names the target, the flag `--iqnprefix` and
    its value.
+   For filesystem selection, use the stage capability's explicit type.
+   If it is empty, use the type from `publish_context["fs_type"]`.
+   The value `"undefined"`, an empty value, or a key absent from an older
+   publish response leaves the type unspecified. The marker is consumed
+   here and never passed to a filesystem probe, mount or format command.
+   Reject a named publish type other than ext4 with FailedPrecondition,
+   including in a cached context. Check the actual disk in step 3.4 even
+   when neither request specified a type.
 2. When the staging path is a mount already, look at its device, as stage 1
    does, and answer Internal, as stage 1 does, for a mount of the volume's
    own device that `PathExists` found corrupted, or whose file system turned
    read-only by itself. When it is the volume's device, compare the mount with the
-   request as well. When it differs, answer AlreadyExists. When it matches,
+   request as well. A mounted filesystem other than ext4 returns
+   FailedPrecondition. A read-only mismatch returns AlreadyExists. When it matches,
    grow its file system as step 3.5 does, and answer OK. Run no `iscsiadm`
    command. A stage whose grow failed, or whose time ran out after the
    mount, is grown by its retry
    ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)).
 3. For the addresses of the target ([question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)):
-   1. make the node record of every address, and set in each
+   1. prepare the node record for every address, creating missing records.
+      Save the original login retry setting before changing a pre-existing
+      record. Set in each
       `node.session.initial_login_retry_max` to 1
       (`iscsiadm -m node -p <portal> -T <iqn> -o update -n
       node.session.initial_login_retry_max -v 1`), so that a login to an
       address that does not answer gives up after one
       `node.conn[0].timeo.login_timeout`, 15 s by default. Skip an address
       whose record fails;
-   2. log in, in rounds: a round logs in to the addresses in their order,
-      and ends at the first login that succeeds; take a login refused
-      because a session exists as one that succeeded. Sleep 1 s between two
-      rounds, and try 7 at most. Go on with the address whose login
-      succeeded;
-   3. wait for the device, check that it belongs to this volume's session
-      and LUN, and check that it reads;
-   4. read the file system that it holds, and answer FailedPrecondition,
-      mount nothing and log out, as a failed mount does, when that is not
-      ext3, ext4 or xfs ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs));
-      format it where it holds none: the library formats a disk that is
-      mounted writable, and the node's own `mkfs` that of a reader-only
-      volume ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)); then mount it. Mount a disk
-      that holds a file system with the type that it holds, whatever type
-      the capability names: hand the library that type. The library mounts
-      with the type it is given, and only warns when the disk holds
-      another (k8s.io/mount-utils v0.30.0, `mount_linux.go:545-548`, `:585-588`, `:600-602`). The capability's type, or ext4 where it names none,
-      is the type of the format of an empty disk alone. Where the volume
-      context of the request holds the key `csi.joviandss.open-e.com/fstype` with ext3,
-      ext4 or xfs, format the empty disk with that type in place of the
-      capability's: CreateVolume chose it for a request that named
-      several types ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). A context
-      without the key leaves the capability's type, as for a volume of an
-      earlier release or one made by hand. So does a key with another
-      value, which the stage logs at Warn. So a volume made
-      from a source stages with its source's file system under any storage
-      class ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). When the type to mount is
-      `xfs`, mount with the option `nouuid`: a volume made from a volume or from a snapshot holds its
-      source's UUID, and XFS refuses a second mount of one UUID ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid));
-   5. grow the file system to the size of the device when the device is
-      larger. A volume made from a source and grown under
+   2. in each round, attempt login at every portal with a prepared record,
+      in the order received. Finish the round even after a success. Count a
+      new login or an existing session for that target and portal as success.
+      Keep each successful session. A refusal or login timeout at another
+      portal does not undo it. If at least one succeeds, proceed to the
+      device checks. If none succeeds, wait one second and try another round,
+      up to seven rounds within the call deadline ([Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal));
+   3. on each device poll, check the paths of the successful portals in the
+      order received. Select the first available path that matches the
+      requested target and LUN, then apply the existing read check. All
+      paths share the wait deadline. Run the filesystem and mount steps
+      once for the volume;
+   4. Probe the filesystem on the verified disk before any repair, format,
+      mount or grow. Mount an existing ext4 filesystem as ext4. If the
+      probe finds another filesystem, return FailedPrecondition naming the
+      detected type and ext4. Apply this check to snapshot-backed, imported
+      and ordinary volumes, including when publish sent `"undefined"`.
+      If the probe fails, return Internal. If it finds data whose format
+      cannot be identified, return FailedPrecondition. Neither outcome
+      permits formatting. Only a verified blank disk may be formatted as
+      ext4, including on first stage for a read-only mount
+      ([Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount)).
+      A failed mount returns Internal with the mount error. Run failed-stage
+      cleanup on each error and preserve existing data ([Q164](#164-td_plugin_iscsi_ext4_only));
+   5. Grow a writable ext4 filesystem when the device is larger.
+      A volume made from a source and grown under
       [question 66](#66-td_plugin_ctrl_clone_grown_to_requested_size_and_no_capacity_of_zero) has a file system of its source's size ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)).
       Use the mount library's `ResizeFs` (`NeedResize`, then `Resize`), with
-      the command runner of the call ([question 60](#60-td_plugin_node_every_command_stops_with_its_call)). The disk holds ext3, ext4
-      or xfs here, as step 4 checked. `NeedResize` reads the type from the
-      disk, and the library grows ext3 and ext4 with `resize2fs` and xfs
-      with `xfs_growfs`, which the image holds
+      the command runner of the call ([question 60](#60-td_plugin_node_every_command_stops_with_its_call)).
+      The library grows ext4 with `resize2fs`, which the image holds
       (`deploy/container/centos.Dockerfile:6`). A read-only mount is not grown, whether the access mode
       SINGLE_NODE_READER_ONLY or the mount flag `ro` makes it read-only:
       `NeedResize` looks only at whether the device is read-only
@@ -2695,29 +2707,38 @@ The stage then does the steps of stage 1
       reader-only volume larger than its source ([question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range)). One whose
       mount flags hold `ro` is made, and its pod sees the size of its source
       ([question 104](#104-td_plugin_node_read_only_mount_not_grown)).
-4. When no record is made, or no login succeeds in the seventh round,
-   delete the records made, and answer Internal, naming each address with
-   the error of its last command.
+4. When no record is made, or no portal has a successful login after seven rounds,
+   remove the records this attempt created and restore any login retry
+   setting it changed on a reused record. Answer Internal, naming each
+   address with the error of its last command.
 
-What must hold: NodeStageVolume answers success only when the staging path
-is a mount; a disk that holds a file system other than ext3, ext4 or xfs
-answers FailedPrecondition and is not mounted; a second stage after a first that succeeded leaves one session
-and one mount; a second stage with another
-access mode answers AlreadyExists and changes nothing, and one whose
-capability names another file system type answers OK ([Testing](#testing)
-steps 15 and 28); a disk that holds xfs, staged with a capability of ext4
-or of no type, is mounted as xfs with `nouuid`, and a disk that holds
-ext4, staged with a capability of xfs, is mounted as ext4, which the
-item's unit tests show, and step 4 for a volume made from a snapshot; an
-empty disk staged with a capability of xfs is formatted and mounted as
-ext4 when the volume context names ext4 under `csi.joviandss.open-e.com/fstype`, and as xfs
-when the context has no such key, which the item's unit tests show too
-([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)); the retry of a stage whose grow failed grows the file
-system, which the item's unit tests show; a volume made from a source and
-grown has a file system of its size, and a read-only mount is not grown
-([question 104](#104-td_plugin_node_read_only_mount_not_grown), [Testing](#testing) step 4); an xfs file system is
-mounted with `nouuid`, whatever type the capability names, so that a clone stages on the node of its source,
-which step 4 shows too; a flag of several options is read for `ro`, the
+If a mount fails and the staging path is unmounted, apply [Q157](#157-td_plugin_node_failed_stage_cleans_up_its_own_sessions_and_records) while
+the call context is live. Apply the same cleanup to the failed reads and
+filesystem checks above that already call for failed-stage cleanup. First
+log out each session opened by this attempt, including sessions on portals
+other than the one selected for the mount. Then delete every record this
+attempt created, including records for portals whose login failed. Keep
+pre-existing sessions and records. Restore a pre-existing record's login
+retry setting if this attempt changed it. If logout fails, preserve the
+record for the session that is still active, continue independent cleanup,
+and report the cleanup error alongside the original stage failure.
+
+A mount error still returns the mount failure. A successful mount with
+one working portal follows the normal success path. A later grow failure
+with the staging mount in place keeps its sessions for the retry. If the
+call deadline or cancellation stops the work, follow the existing context
+rule and start no cleanup commands after the context ends.
+
+What must hold: NodeStageVolume returns success only when the staging path
+holds the requested volume mounted as ext4. A repeat with ext4 or an
+omitted type reuses the mount and sessions. A different access mode returns
+AlreadyExists. A request naming an unsupported filesystem returns
+FailedPrecondition before changing the mount ([Testing](#testing) steps
+4, 15 and 28). A first stage formats a verified blank disk as ext4.
+A failed grow is retried on the next stage. A writable ext4 clone grows to
+its device size and a read-only mount keeps its size
+([question 104](#104-td_plugin_node_read_only_mount_not_grown)).
+A flag of several options is read for `ro`, the
 last of `ro` and `rw` winning, a device whose sysfs entry belongs to
 another volume is not taken, a device that does not read answers Internal
 and is not formatted, a read that hangs in a call without a deadline
@@ -2735,28 +2756,32 @@ its volume staged ([Testing](#testing) step 31).
 
 #### impl_plugin_node_stage_mounts_reader_only_volume_read_only
 
-**Stage a reader-only volume read-only**
+**Stage a volume whose access mode or flags require a read-only mount**
 ([bug_plugin_node_reader_only_volume_staged_read_write](#bug_plugin_node_reader_only_volume_staged_read_write)). In
-`FormatMountVolume` (`pkg/node/host.go:90-125`), for the access mode
-SINGLE_NODE_READER_ONLY, add `ro` to the mount options after the
-capability's mount flags, so that a flag `rw` among them cannot make the
-mount writable: the kernel takes the last of `ro` and `rw`. Mount without
-repairing. When the device holds no file system, format it first with the
-node's own `mkfs`, and then mount it read-only ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). The
+`FormatMountVolume` (`pkg/node/host.go:90-125`), SINGLE_NODE_READER_ONLY
+always requires read-only access. For SINGLE_NODE_WRITER, read the mount
+options in order, including comma-separated options within each flag.
+The last `ro` or `rw` wins. A writer defaults to writable.
+Pass the effective setting to the mount library. Keep the other flags in
+order among the sensitive options, remove superseded `ro` and `rw`
+options, and pass an effective `ro` as a standalone final option.
+
+For either form of read-only access, first complete the device and
+filesystem checks in stage step 3.4. If the disk is blank, run the node's
+own `mkfs` once before mounting it read-only. If it already holds a
+compatible filesystem, mount it read-only directly. Skip repair and grow
+on both paths ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only), [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount)). The
 library formats nothing for a read-only mount, and answers
-`UnformattedReadOnly` (k8s.io/mount-utils v0.30.0, `mount_linux.go:550-554`). Use the type of the format that step 3.4 of the stage gives: the type
-that the volume context names ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)), or else the capability's, or ext4
-where it names none. Use the library's arguments, `-F -m0` for ext3 and
-ext4 and `-f` for xfs (`:556-568`), through the call's runner. The library
-then finds the file system, and mounts it read-only. A reader-only disk
-that holds a file system is mounted with the type that it holds, as every
-stage mounts one ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). `ISCSiStageVolume`
+`UnformattedReadOnly` (k8s.io/mount-utils v0.30.0, `mount_linux.go:550-554`). For a verified empty disk, use the same filesystem selection as the
+writable path in [stage step 3.4](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts).
+Use the library's ext4 arguments, `-F -m0` (`:556-568`), through the
+call's runner. Mount the resulting or existing ext4 filesystem read-only.
+`ISCSiStageVolume`
 answers every error of `FormatMountVolume` with Internal today
 (`pkg/node/iscsi_stage.go:115-117`). Keep the code of the error there.
-What must hold: a reader-only volume is formatted only when its disk holds
-no file system, at its first stage; a later stage formats nothing; and its
-staging mount is read-only, whatever its mount flags hold ([Testing](#testing)
-step 28).
+An identical retry must find the read-only mount and return OK. After
+unstaging, the next stage must find the existing filesystem and preserve it
+([Testing](#testing) step 28).
 
 [rule_csi_stage_honours_the_volume_capability](#rule_csi_stage_honours_the_volume_capability) is the rule it meets. Its diff is under [Code segments](#code-segments).
 
@@ -2785,8 +2810,8 @@ the target from the publish context, which an unstage does not carry, so
 take the target from its name instead. Remove what only the old function
 used: `UnStageVolume` (`pkg/node/stage.go:50-67`) and `UMountDevice`
 (`pkg/node/host.go:163-185`). The logout is the iSCSI build's alone: the
-NFS build shares NodeUnstageVolume, and its unstage only unmounts, with
-the retry timing and limit of step 1, which both builds share ([question 13](#13-td_plugin_shared_code_changes_both_builds)), so it runs no
+NFS build shares NodeUnstageVolume and uses the retry timing and limit
+of [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out) for its unmounts ([question 13](#13-td_plugin_shared_code_changes_both_builds)), so it runs no
 `iscsiadm`. The unstage of the iSCSI build then does these steps:
 
 1. Inspect the mounts at the requested staging path in `/proc/self/mountinfo`.
@@ -2795,18 +2820,40 @@ the retry timing and limit of step 1, which both builds share ([question 13](#13
    device-to-session check as the stage. Use the mount IDs and parent IDs
    to distinguish stacked mounts at that exact path. If the path has no
    mount, or every mount there is known to belong to another volume,
-   continue to step 2. If the visible mount belongs to another volume and
-   hides the requested volume, or the node cannot establish ownership,
-   return an error naming the path
-   before any logout or node-record deletion ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)).
+   continue to step 2.
 
-   Unmount a verified top mount, then read the stack again. Check ownership
-   before every retry. If the normal unmount times out after one second,
+   If the visible mount's device has a nonzero major number, use the
+   major and minor numbers from mountinfo to look it up in the host's
+   `/host/sys/dev/block` directory. When that directory is accessible and
+   the device entry is absent, treat this mount at the exact requested
+   path as the volume's stale mount. This applies after an external
+   logout and on a retry after the
+   node's own logout ([Q156](#156-td_plugin_node_unstage_unmounts_stale_mount_without_block_device)).
+   A missing session or portal link alone cannot establish that the device
+   disappeared. Major zero and a failed sysfs read also leave the stale
+   mount condition unproven.
+
+   If a live mount of another volume hides the requested volume, or the
+   node can establish neither ownership nor the stale-mount condition,
+   return `Internal`. Name the staging path and identify the visible mount.
+   Say which volume it belongs to if known, or why its owner could not be
+   verified. Leave the remaining mounts, sessions and node records in place
+   ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount), [Q155](#155-td_plugin_node_unstage_returns_internal_when_mount_ownership_blocks_cleanup)).
+
+   Unmount a visible mount whose owner matches or whose block device is
+   confirmed gone as described above. After each success, reread the stack
+   at this path and apply the same checks to the next layer.
+   Continue in the same RPC until every mount of that volume is
+   gone or a check above stops the call. A successful unmount consumes
+   none of the `--unmountattempts` allowance ([Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path)).
+   Check ownership before every retry. If the normal unmount times out after one second,
    check the visible mount again before issuing `umount -f`. So the iSCSI
    unstage runs the two commands itself, and not through
-   `UnmountWithForce`, which runs them with nothing between. Keep the retry interval of one second and the
-   `--unmountattempts` limit (default 16, also used for values at or
-   below zero) from [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out).
+   `UnmountWithForce`, which runs them with nothing between. Count one
+   refusal when that attempt fails to unmount an eligible mount, including
+   its forced unmount if one was needed. Retry refusals one second apart.
+   The limit per iSCSI unstage call defaults to 16 and also takes that
+   value for a setting at or below zero ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)).
    After a refused unmount, find the processes that hold the mount's
    file system and log a Warn line
    that names the path, the attempt, its error, and each process by its
@@ -2815,9 +2862,10 @@ the retry timing and limit of step 1, which both builds share ([question 13](#13
    `fd/` or a file in `maps` is on the mount's device, by its major and
    minor numbers. Read them in `/host/proc`, the host's processes, which
    the node's mount of the host's `/` shows (`deploy/joviandss/iscsi/joviandss-csi-node.yaml:112`). Write the attempts and that
-   lookup in a new file, `pkg/node/holders.go`. When the attempts run out,
-   inspect the stack again. If the requested volume is still verified on
-   top after refused unmounts, go on to step 2 under question 124. A
+   lookup in a new file, `pkg/node/holders.go`. When refusals reach the limit,
+   inspect the stack again. If the visible mount still matches the volume
+   or the stale-mount condition after refused unmounts, continue with
+   cleanup of the requested target under question 124. A
    blocked or unidentified mount takes the error path above. The attempts run under the
    call's context, or one of 60 seconds for a call without a deadline
    ([question 73](#73-td_plugin_waits_without_call_deadline_last_60_seconds)). When it ends first, answer DeadlineExceeded, or Canceled,
@@ -2833,7 +2881,7 @@ the retry timing and limit of step 1, which both builds share ([question 13](#13
    2. delete the node record,
       `iscsiadm -m node -p <portal> -T <iqn> -o delete`.
 4. After target cleanup, answer OK if the requested volume is absent
-   from the staging path. If its verified mount stayed after refused
+   from the staging path. If its live or stale mount stayed after refused
    unmounts, answer Internal and name the path, mount and last known holders. A
    step that fails answers Internal with its command and its output.
 
@@ -2860,7 +2908,11 @@ node records (Testing step 33).
 `PublishVolume` (`pkg/node/publish.go:52`), answer Internal when the mount
 check of the target path fails for a reason other than a missing path.
 Answer FailedPrecondition when the staging path is not a mount, and bind
-nothing. In `UnpublishVolume` (`:60-75`) and `UmountVolume`
+nothing. For iSCSI, check the filesystem of the staging mount before a
+bind, and of an existing target mount before returning success on a repeat.
+A non-ext4 mount left by an older release returns FailedPrecondition.
+Unpublish and unstage can still remove such mounts under the usual ownership
+checks. In `UnpublishVolume` (`:60-75`) and `UmountVolume`
 (`pkg/node/host.go:217-220`), answer Internal on such a failed mount check
 and on a failed unmount. A mount that the check finds corrupted
 (`mount.IsCorruptedMnt`), such as a file system that hit I/O errors, counts
@@ -2876,7 +2928,7 @@ the call answers OK. Remove the target path after the unmount.
 When the target path of a publish is a mount already, compare it with the
 request, as the stage does
 ([impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts);
-[question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)). Compare only whether it is read-only: a bind
+[question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)). Once the iSCSI ext4 check passes, compare whether it is read-only: a bind
 mount shows the file system of the staging mount. The bind mount is
 read-only when the
 request's `readonly` is set, its access mode is SINGLE_NODE_READER_ONLY, or
@@ -2950,7 +3002,7 @@ interface whose mount and unmount run their command with the call's
 context, and whose other methods are the library's. That covers the mount
 of a stage (`host.go:116`), the bind mount of a publish (`host.go:199`) and
 the unmount (`host.go:218`). The grow of a stage's file system
-([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)) runs `resize2fs` or `xfs_growfs` through the runner given
+([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)) runs `resize2fs` through the runner given
 to the library's `ResizeFs`, not through the mount interface, so give
 `ResizeFs` the call's runner too. A stage whose time is up then
 runs no cleanup. Its retry finds the session, and goes on as after a
@@ -2990,7 +3042,7 @@ call. Answer Aborted when the lock is taken. Two publishes of one volume
 to two pods on one node then answer Aborted to one of them, and the
 kubelet sends it again. What must hold: a second
 NodeStageVolume sent while the first runs answers Aborted, and the first
-ends with one session and one mount ([Testing](#testing) step 15).
+ends with one staging mount and one session per successful portal ([Testing](#testing) step 15).
 
 [rule_csi_concurrent_calls_on_a_volume_handled](#rule_csi_concurrent_calls_on_a_volume_handled) is the rule it meets. Its diff is under [Code segments](#code-segments).
 
@@ -3198,22 +3250,23 @@ installation" of `README.md`. In those of the iSCSI build, all but
 `--diskreadtimeout`, its default of 60 seconds, and that a node whose
 sessions take longer to recover can raise it ([question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). In the install
 guides of both builds, name the node's flag `--unmountattempts`, its
-default of 16 attempts a second apart, the Warn lines that name the
-processes holding a mount, and the logout that follows the last attempt
-([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)). In those of the iSCSI build, name the node's flag
+default of 16, the one-second retry interval and the Warn lines that name
+the processes holding a mount. For iSCSI, explain that the limit counts
+refusals. Successful unmounts continue in the same call until all mounts
+of the volume at its staging path are gone. Describe the logout after
+the final refusal of a verified mount ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out), [Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path)). In those of the iSCSI build, name the node's flag
 `--iqnprefix`, which holds the controller's `iscsi.iqn`, its default
 `iqn.csi.2019-04`, the stage that answers FailedPrecondition while the two
 differ, and that each configuration of the plugin takes a prefix of its
 own ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)). The upgrade notes ask an install that set `iscsi.iqn` to give
 the node's flag the same value. Name
-there the file system types that the build supports, ext3, ext4 and xfs,
-with ext4 where a storage class names none, and say in the upgrade notes
-that a volume of another type no longer stages ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). Say
-there too that a volume made from a snapshot or from a volume keeps the
-file system of its source, whatever type its storage class names
-([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). Give there the rule for a request whose
-capabilities name several file system types, and the key of the volume
-context that carries the choice to the node ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). In
+ext4 as the only supported iSCSI filesystem. An omitted type still checks
+an existing disk for ext4. Show the ext4 iSCSI examples from stage 3. Explain
+that an existing non-ext4 disk, including a volume created from a non-ext4
+snapshot, cannot be staged in this release. Creating a volume from a
+snapshot preserves its data and filesystem. The PVC can therefore be bound
+before the pod reports the NodeStageVolume error
+([stage 5 filesystem check](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)). Document how the controller rejects conflicting filesystem types and treats an omitted type when comparing capabilities ([question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types)). In
 `README.md`, rewrite "NGINX app with PV", and in
 `docs/volume-and-snapshot-naming.md` its section "Using a volume that
 already exists": a volume made on JovianDSS is renamed `v_<name>`, where
@@ -3342,10 +3395,9 @@ written with [What changes](#what-changes).
     where the specification asks for NotFound. The unstage and the unpublish
     of such a volume answer OK
     ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared));
-  - a CreateVolume of the iSCSI build whose capabilities name several file
-    system types, which no test sends: it makes a volume of one type, and
-    passes over a type that the build does not support, where the
-    specification asks for an error ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported));
+  - a CreateVolume from a snapshot whose filesystem is unknown may provision
+    a volume whose type differs from an explicit requirement. Its first
+    stage fails before mounting ([question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types));
   - two answers that do not follow a SHOULD: a single-node volume published
     to every pod of its node ([question 85](#85-td_plugin_node_single_node_volume_published_to_every_pod_of_its_node)), and DeleteVolume refused for a
     volume that has snapshots.
@@ -3802,8 +3854,8 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     none. So a disk with an unreadable block near its end, or one whose
     session stays down past open-iscsi's `replacement_timeout` at that
     moment, can be formatted, and its data is lost. The current code has
-    the same risk. A reader-only stage formats such a disk too, from the
-    same `blkid` ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). Guard: none in this document. Stage 5's checks, the wait,
+    the same risk. A stage that mounts read-only because of its access
+    mode or its mount flags uses the same `blkid` result ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). Guard: none in this document. Stage 5's checks, the wait,
     the disk's session and LUN, and the read of its first 4 KiB, close
     other cases, not this one ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5)). The node's own decision is left for later ([Future work: the decision to format a disk](#future-work-the-decision-to-format-a-disk),
     kub-testing T25), and so is the check of the disk's SCSI ID and size
@@ -3893,28 +3945,30 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     left without a clone when the plugin reads its name ([question 82](#82-td_plugin_ctrl_delete_volume_cleans_intermediate_snapshots_first)); the
     naming guide of stage 8 warns of such names.
 29. **A volume of another file system type, made by an earlier release**
-    ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). An earlier release formats any type that the
-    capability names and the image formats: ext2, vfat and exfat too. Under
-    this document such a volume no longer stages: NodeStageVolume answers
-    FailedPrecondition, and its pod does not start until the volume is
-    copied to one of ext3, ext4 or xfs. A storage class that names such a
-    type has its new claims refused by CreateVolume. Guard: the message
-    names the type and the three that the build supports, and the upgrade
-    notes say so. Support for more types is left to kub-testing T28.
+    A volume created or imported before upgrade can contain ext3, XFS or
+    another filesystem. An explicit request for it fails capability
+    validation. Omitting the type still makes stage return FailedPrecondition
+    on that disk. The node preserves the data. The upgrade notes must name
+    this restriction so operators can identify affected claims before upgrade.
+    Support for additional filesystems belongs to the follow-up ADR (T28).
 30. **An unstage logs out under a mount that stayed**
     ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)). When every unmount of the verified volume fails, the
     iSCSI build logs out of the target while the path still holds a mount
     of the volume. What its file system had not written is lost, and the
     processes that held it get I/O errors. The call answers Internal, and
-    the CO sends the unstage again. If logout removed the device and the
-    retry cannot establish the remaining mount's ownership, it returns an
-    error and leaves that mount for the operator ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)). Since the unstage answered an error, a
+    the CO sends the unstage again. If logout removed the block device,
+    the retry checks host sysfs and unmounts the stale mount once its
+    holders release it. An external logout can leave the same state and
+    follows the same recovery ([Q156](#156-td_plugin_node_unstage_unmounts_stale_mount_without_block_device)).
+    The check attributes a stale mount by its staging path because its
+    former device can no longer identify its owner. Between the failed
+    unstage and recovery, a
     CO may also publish the volume again without a new stage: CSI asks for
     a stage only after an unstage that succeeded
     ([NodeStageVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodestagevolume)). That publish binds the staging mount, whose
     device is gone, and its pod gets I/O errors. Guard: the Warn lines name the
     processes that held the mount, a node can be given more attempts with
-    `--unmountattempts`, and the drain of risk 13 leaves no stacked mount. The
+    `--unmountattempts`. Testing step 32 sets up stacked mounts by hand. The
     publish has no guard until kub-testing T26 checks the staging mount
     ([question 112](#112-td_plugin_node_publish_damaged_staging_mount_check_later)).
 31. **A node prefix that differs from the controller's**
@@ -3931,8 +3985,8 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
     an item brings shows on the lab, in a step of Testing, or only when
     stage 7 writes its test. Its fix then reaches code that later stages
     have built on. Guard: the tests that exist pass after each commit,
-    csi-sanity's presets and the steps of Testing run on the lab from the
-    stages they name, and no release goes to users while the stages are
+    the lab runs the manual checks at the stages named in Testing and starts
+    the csi-sanity presets after stage 8. No release goes to users while the stages are
     implemented ([question 109](#109-td_plugin_no_release_during_or_right_after_implementation)).
 33. **A writable bind left by a node that ended within a read-only publish**
     ([question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path)). A read-only publish binds the staging mount, and then
@@ -4032,7 +4086,7 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 | `pkg/rest/error_catalogue.go`, `pkg/rest/reqtypes.go`, `pkg/rest/types.go`, `pkg/rest/types_methods.go` | the tables of errors, the bodies and the types of the new calls of the REST module; the read of a volume's `volblocksize`; the whole read of an origin, for [impl_plugin_driver_delete_volume_removes_its_intermediate_snapshot](#impl_plugin_driver_delete_volume_removes_its_intermediate_snapshot) | 4 |
 | `pkg/driver/lunid.go`, `pkg/driver/snapid.go` | the leftovers; [impl_plugin_driver_names_in_the_proxmox_format](#impl_plugin_driver_names_in_the_proxmox_format), [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name) | 2, 3 |
 | `pkg/driver/targetid.go`, `pkg/pluginserver/pluginserver.go` | [impl_plugin_leftover_code_removed](#impl_plugin_leftover_code_removed); in `pluginserver.go`, the error of a failed setup logged once; in `targetid.go`, the shared hash and name of a target, `jcom.TargetNameHash` and `jcom.TargetName` | 2, 4, 5 |
-| `pkg/common/accessmodes.go` (new) | the lists of access modes of each build, the check of a capability, and the choice of a volume's file system type from the capabilities of its request ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)), for [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build) | 4 |
+| `pkg/common/accessmodes.go` (new) | the lists of access modes of each build, the check of a capability, and the whole-list filesystem compatibility check ([question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types)), for [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build) | 4 |
 | `pkg/common/common.go` | the hash and the whole name of a target, `TargetNameHash` and `TargetName`, which the driver and the node share, and the check of the target prefix, moved from `pkg/controller`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out); the comment of `idletimeout`; the key `blocksize` of the `iscsi` section | 4, 5, 6 |
 | `pkg/common/names.go` (new), `pkg/common/ids.go` (new), `pkg/driver/ids.go` (new) | the code of the segments "A name from a CSI name" and "An ID from a request", and of the segment "A snapshot from its ID", under [Code segments](#code-segments): its IDs and their reading in `pkg/common/ids.go`, and what asks the pool in `pkg/driver/ids.go` ([question 122](#122-td_plugin_ids_read_in_common_package_by_appliance_name_rules)) | 3 |
 | `pkg/driver/intermediate.go` (new) | the name of a clone's intermediate snapshot, for [impl_plugin_driver_clone_intermediate_snapshot_hashed_when_too_long](#impl_plugin_driver_clone_intermediate_snapshot_hashed_when_too_long) | 3 |
@@ -4044,15 +4098,15 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 | `pkg/driver/driver.go` | the two new methods of the interface, `FindSnapshot` and `ResizeVolume` | 3, 4 |
 | `pkg/driver/lists.go` | `ownSnapshotName` and `ownSnapshotNames` removed, once the filters of the snapshot lists no longer call them, for [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name) | 3 |
 | `pkg/rest/rproxy.go` | [impl_plugin_rest_idletimeout_defaults_to_120s](#impl_plugin_rest_idletimeout_defaults_to_120s), [impl_plugin_rest_request_log_line_shows_duration_port_and_reuse](#impl_plugin_rest_request_log_line_shows_duration_port_and_reuse) | 6 |
-| `pkg/controller/controllerplugin.go` | the leftovers; the IDs, the name check of CreateSnapshot and the pool's name; the items of stage 4 that change a call of the controller, among them the type chosen for several file system types and its key in the volume context (question 148); `checkIQNPrefix` moved to `pkg/common`, for the node's flag `--iqnprefix` | 2, 3, 4, 5 |
+| `pkg/controller/controllerplugin.go` | the leftovers; the IDs, the name check of CreateSnapshot and the pool's name; the items of stage 4 that change a call of the controller, among them ext4-only capability checks and the publish filesystem key (questions 164 and 167); `checkIQNPrefix` moved to `pkg/common`, for the node's flag `--iqnprefix` | 2, 3, 4, 5 |
 | `pkg/controller/listers.go` | the IDs of the entries of ListSnapshots, for [impl_plugin_driver_snapshot_id_is_its_name](#impl_plugin_driver_snapshot_id_is_its_name); [impl_plugin_ctrl_list_volumes_source](#impl_plugin_ctrl_list_volumes_source) | 3, 4 |
 | `pkg/controller/nodes.go` (new), `go.mod`, `go.sum` | [impl_plugin_ctrl_publish_looks_its_node_up](#impl_plugin_ctrl_publish_looks_its_node_up) | 4 |
 | `app/joviandssplugin/main.go` | the leftovers; [impl_plugin_failed_setup_ends_the_process](#impl_plugin_failed_setup_ends_the_process); the flag `--diskreadtimeout`, for [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts); the flag `--unmountattempts`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out); the flag `--iqnprefix`, for the same item and the stage's check of its target ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)) | 2, 4, 5 |
 | `pkg/common/vars.go` | `DiskReadTimeout` and its default of 60 seconds, for [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts); `UnmountAttempts` and its default of 16, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out); `IQNPrefix` and its default `iqn.csi.2019-04`, for the same item | 5 |
 | `pkg/node/nodeplugin.go` | [impl_plugin_node_publish_checks_before_it_makes_the_target_path](#impl_plugin_node_publish_checks_before_it_makes_the_target_path); the pass of a corrupted staging path, for [impl_plugin_node_stage_fails_when_no_address_logs_in](#impl_plugin_node_stage_fails_when_no_address_logs_in); the checks of a request, NodeExpandVolume, the capabilities, the lock and the log; the unstage's logout, in the iSCSI build alone | 1, 5 |
 | `pkg/node/iscsi_stage.go` | [impl_plugin_node_stage_fails_when_no_address_logs_in](#impl_plugin_node_stage_fails_when_no_address_logs_in); the earlier session, the records of every address and the logins in rounds, the wait context, the wait for the device, the check of its session and LUN and the check that it reads, and the commands; the logout in place of `ISCSiUnStageVolume`; the code of a failed read-only stage kept | 1, 5 |
-| `pkg/node/host.go`, `pkg/node/publish.go`, `pkg/node/stage.go` | the read-only stage, `nouuid` for `xfs`, the mount with the type that the disk holds and the format with the type of the volume context (questions 141 and 148), the mount checks, the unpublish and the unstage; the mount and the format that stop with their call; the mount flags masked in the library's error | 5 |
-| `pkg/node/holders.go` (new) | the unmount attempts of the unstage, the check of each mount's owner before its unmount (question 147), and the lookup of the processes that hold a mount in `/host/proc`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out) ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)) | 5 |
+| `pkg/node/host.go`, `pkg/node/publish.go`, `pkg/node/stage.go` | the read-only stage, the ext4 check on existing disks and first format on verified blank disks (question 164), the mount checks, the unpublish and the unstage; the mount and the format that stop with their call; the mount flags masked in the library's error | 5 |
+| `pkg/node/holders.go` (new) | the unmount attempts of the unstage, ownership checks before each iSCSI unmount and removal of every verified layer at the staging path (questions 147 and 154), and the lookup of the processes that hold a mount in `/host/proc`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out) ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)) | 5 |
 | `pkg/node/callmount.go` (new) | the command and the mounter of a call, each command in a process group of its own, and the runner of the mount library ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)), for [impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call) | 5 |
 | `pkg/rest/rproxy_test.go`, `pkg/rest/calls_test.go` | the unit tests that two items of stage 6 change | 6 |
 | `pkg/driver/lunid_test.go`, `pkg/driver/lists_test.go`, `pkg/rest/errors_test.go`, `pkg/controller/lists_test.go`, `pkg/controller/volumes_test.go`, `pkg/driver/delete_test.go`, `pkg/common/common_test.go` | the unit tests that items of stages 3, 4 and 6 break, which the implementing agent changes in the same commit | 3, 4, 6 |
@@ -4071,12 +4125,15 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 ## Testing
 [Testing](#testing)
 
-The unit tests that a step names are written in stage 7, with those of the
-items ([question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)). Its cases on the lab run as the step says.
+Start `csi-sanity` after stage 8 documentation is complete. This applies to
+every preset and to individual cases run repeatedly, including those in
+step 35 ([Q161](#161-td_lab_csi_sanity_starts_after_stage_8)).
 
-A step can hold cases that the items of several stages bring. Each case
-runs from the stage of the item that brings it, and the step runs in full
-once all of those stages are in, unless the step names its stage.
+Write and run the new unit tests in stage 7
+([Q128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)).
+Other lab checks run from the stage that provides the behavior they check,
+unless the step gives a specific time. Step 14 starts with a real pod on
+the current code before the first implementation commit.
 
 1. **A successful snapshot delete**
    ([crash_plugin_driver_iscsi_delete_snapshot_reads_code_of_nil_error](#crash_plugin_driver_iscsi_delete_snapshot_reads_code_of_nil_error)).
@@ -4115,13 +4172,24 @@ once all of those stages are in, unless the step names its stage.
    range makes a volume of 1 GiB ([question 63](#63-td_plugin_ctrl_volume_without_a_size_gets_1_gib)). A volume made from a source
    with a larger size asked for has that size, and no reply gives a
    capacity of 0 ([question 66](#66-td_plugin_ctrl_clone_grown_to_requested_size_and_no_capacity_of_zero)). Staged in a pod, from stage 5 on, such a volume shows the
-   larger size in its file system ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)). So does each of
-   ext3, ext4 and xfs; a disk formatted ext2 by hand behind a capability
-   of ext4 answers FailedPrecondition at stage, and is not mounted
-   ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). From stage 5 on, an XFS volume made from a volume or from a snapshot stages
-   on the node where its source is staged ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)). So does
-   one whose storage class names ext4 or no type: it is mounted as xfs,
-   and its pod reads the data of its source ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). In the iSCSI build, a
+   larger size in its ext4 filesystem ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)).
+   Create a volume from an ext4 snapshot. Stage it on the source's node
+   and verify the source data. Exercise explicit ext4 and omitted types.
+   Check that a successful publish returns `fs_type` equal to `"ext4"`
+   or `"undefined"` respectively. With the stage type omitted, test both
+   publish values and a cached context with no key. An existing ext4 disk
+   mounts without formatting. A verified blank disk formats as ext4 once.
+   A failed mount returns Internal and leaves existing data intact.
+   Repeat with an XFS snapshot whose filesystem is unknown to the controller.
+   CreateVolume may succeed, including after a compatible retry. With an
+   ext4 or omitted stage type, the node returns FailedPrecondition before
+   repair, format, mount or resize. The same check applies after a controller
+   restart, on a stage retry and on an imported ext3 volume. A failed
+   filesystem probe and a disk with unrecognized data must also leave the
+   disk intact. With a non-ext4 staging or target mount left from before
+   upgrade, NodePublishVolume returns FailedPrecondition on the first publish
+   or retry. Verify that unpublish and unstage can clean up those mounts.
+   In the iSCSI build, a
    CreateVolume from a source with a larger size asked for and a capability
    of SINGLE_NODE_READER_ONLY answers OutOfRange, and nothing is made on the
    appliance ([question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range)). A volume made from a source and left at
@@ -4141,9 +4209,9 @@ once all of those stages are in, unless the step names its stage.
    ValidateVolumeCapabilities confirms the supported capabilities asked for,
    and no others. An unsupported capability gets no confirmation and a
    message that names it. In the iSCSI build, a multi-node writer is such a
-   capability, and so is a mount of the file system type ext2, btrfs or
-   vfat; ext3, ext4, xfs and a mount that names no type are supported
-   ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). CreateVolume refuses the same capability
+   capability, as is any explicitly requested filesystem other than ext4.
+   Test ext3, xfs and btrfs. An ext4 or omitted type is supported
+   ([Q164](#164-td_plugin_iscsi_ext4_only)). CreateVolume refuses the same capability
    ([bug_plugin_ctrl_create_volume_access_mode_not_checked](#bug_plugin_ctrl_create_volume_access_mode_not_checked)),
    and so does ControllerPublishVolume, with InvalidArgument. NodeStageVolume
    and NodePublishVolume refuse it with FailedPrecondition ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)).
@@ -4154,18 +4222,22 @@ once all of those stages are in, unless the step names its stage.
    they check its support ([question 114](#114-td_plugin_node_capability_without_access_mode_answers_invalid_argument)).
    GetCapacity with a capability of a mode the build does not support
    answers OK with an available capacity of 0 ([question 94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers_zero)).
-   A CreateVolume of the iSCSI build whose capabilities name xfs and no
-   type makes a volume, and its volume context names ext4 under
-   `csi.joviandss.open-e.com/fstype`. One of xfs and ext3 names xfs there, one of
-   btrfs and xfs names xfs too, and one of btrfs alone answers
-   InvalidArgument and makes nothing. A request whose capabilities name
-   one type answers no such key. An empty disk whose stage has a
-   capability of xfs and a context that names ext4 is formatted ext4.
-   ValidateVolumeCapabilities confirms xfs and ext4 asked together, and
-   confirms nothing for btrfs and xfs; GetCapacity answers the pool's
-   free space for the first pair and 0 for the second ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)).
-   Kubernetes gives every capability of a request one type, so the unit
-   tests of the two items show these cases.
+   For iSCSI, test ext4 with xfs in both orders, xfs with an omitted type,
+   and xfs with unsupported btrfs. CreateVolume must return InvalidArgument
+   before provisioning, including for a snapshot source and a repeated
+   request. ValidateVolumeCapabilities must return OK with no confirmation,
+   and GetCapacity must return OK with zero bytes. Check the same outcomes
+   for btrfs alone. As positive controls, request ext4 twice with supported
+   access modes, and ext4 together with an omitted type. Verify normal
+   creation, confirmation for a compatible test volume, and the available
+   capacity of the test pool ([question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types)). With every type omitted, a new blank
+   volume formats as ext4. Step 4 covers an existing filesystem in a snapshot.
+   For the CLI regression, use the capabilities produced by
+   `GetVolumeCapability` for the CLI's two access modes. Check that each
+   carries its original mode, has a mount access type and leaves
+   `fs_type` empty. Submit that list in a valid CreateVolume request and
+   expect success. Clear the access type on one entry and expect
+   InvalidArgument before provisioning.
    The NFS build confirms a multi-node writer and provisions a claim for it
    ([question 26](#26-td_plugin_ctrl_nfs_build_accepts_multi_node_access_modes)). The lab cannot run that case yet.
    A mount capability without an access mode is checked with
@@ -4318,13 +4390,38 @@ once all of those stages are in, unless the step names its stage.
     [question 107](#107-td_plugin_node_stage_with_session_left_fails_until_stage_5). When the node cannot
     log in to any address of the target, NodeStageVolume fails and nothing is
     mounted. An unstage of a volume that is not staged answers OK.
+    In stage 5, test three configured portals. With all three reachable,
+    require a login attempt at each, three active sessions for the target,
+    one staging mount and a successful read. With only one reachable,
+    try it first and then last in the list in separate runs. Require an
+    attempt at all three in each run, one session and a successful stage.
+    Repeat with an existing session on the first portal. It counts as a
+    success and the remaining portals still receive login attempts. On
+    unstage, verify that all sessions and records for the target are gone.
+    In node unit tests, let every login fail in round one, then let one
+    portal succeed in round two. Finish round two and mount once. When
+    two logins succeed but the first portal's device link is absent or
+    points to another LUN, use the other verified path. If every login
+    fails and the call deadline allows all seven rounds, expect `Internal`,
+    errors naming every portal and an empty staging path.
+
+    For failed-mount cleanup, start with two new portal records and let
+    both logins succeed. Add a third new record whose login fails. Inject a
+    mount failure and verify that the call returns that error, logs out
+    both sessions and removes all three records. Repeat with one existing
+    session and record, and one existing record on which this attempt opens
+    a session. The existing session and both existing records must survive
+    with their original settings. The newly opened session must be logged
+    out. With one logout failure, check that the other portals are still
+    cleaned up and the error identifies both the mount failure and the
+    failed logout. Check that a successful stage retains its established sessions.
 15. **A stage sent twice**
     ([bug_plugin_node_iscsi_stage_retry_with_live_session_reports_success_unmounted](#bug_plugin_node_iscsi_stage_retry_with_live_session_reports_success_unmounted),
     [bug_plugin_node_no_per_volume_lock](#bug_plugin_node_no_per_volume_lock)).
     From stage 5 on, a second NodeStageVolume sent while the first runs is
     answered Aborted ([question 9](#9-td_plugin_lock_per_volume_taken)): the node's lock comes in stage 5. One sent after the first succeeded answers success, and runs
     no `iscsiadm` command, from stage 1 on ([question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage)). Both
-    cases end with one session and one mount. No call answers success with
+    cases end with the same portal sessions and one staging mount. No call answers success with
     nothing mounted.
 16. **A publish under the attacher's timeout**
     ([bug_plugin_sidecar_timeout_shorter_than_publish_and_delete](#bug_plugin_sidecar_timeout_shorter_than_publish_and_delete)).
@@ -4500,24 +4597,30 @@ once all of those stages are in, unless the step names its stage.
     neither. The checker of a killed `fsck` stays in the process table as
     a zombie, which runs nothing: the step does not count it as left
     running ([question 138](#138-td_plugin_node_zombies_of_killed_commands_left_for_later)). The same
-    stage sent again ends with one session and one mount.
+    stage sent again reuses established sessions and leaves a single staging mount.
 28. **A stage or a publish repeated with another capability**
     ([bug_plugin_node_stage_or_publish_repeated_with_other_capability_answers_ok](#bug_plugin_node_stage_or_publish_repeated_with_other_capability_answers_ok),
     [question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)). After a NodeStageVolume that succeeded, a second one with
     SINGLE_NODE_READER_ONLY in place of SINGLE_NODE_WRITER answers
-    AlreadyExists. A second one whose capability names another file system
-    type answers OK: the disk is mounted with the type that it holds
-    ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)). The mount
+    AlreadyExists. A second call naming another filesystem returns
+    FailedPrecondition. An omitted type and ext4 are compatible ([Q164](#164-td_plugin_iscsi_ext4_only)). The mount
     stays as it was. The same second stage with the same capability answers
     OK, and so does it for a capability whose mount flags hold `ro`, when
     the first stage's flags held `ro` too. After a
     NodePublishVolume that succeeded, a second one to the same target path
     with another `readonly` flag answers AlreadyExists, and an identical one
     answers OK. A new empty volume whose first NodeStageVolume has
-    SINGLE_NODE_READER_ONLY is formatted with the type of the volume
-    context, else the capability's, else ext4, mounted read-only, and answered OK ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). After its
+    SINGLE_NODE_READER_ONLY formats a verified blank disk with the capability's
+    type or ext4 when omitted, mounts it read-only and answers OK ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). After its
     unstage, a stage with SINGLE_NODE_WRITER finds that file system and
-    formats nothing, and so does a reader-only one.
+    formats nothing, and so does a reader-only one. Repeat on a separate
+    verified blank disk with SINGLE_NODE_WRITER and `ro`. Check that the
+    first stage succeeds, runs `mkfs` once, and mounts read-only. An
+    identical retry and a stage after unstage must both succeed without
+    another format. Assert that these read-only calls run no repair or
+    grow. In the node unit test, also check a writer with `rw,ro` and
+    with `ro,rw`. The former uses the read-only path and the latter the
+    writable path. SINGLE_NODE_READER_ONLY with `rw` still mounts read-only.
 29. **A claim in decimal units**
     ([impl_plugin_ctrl_create_volume_answers_source_and_size](#impl_plugin_ctrl_create_volume_answers_source_and_size), [question 105](#105-td_plugin_volume_size_rounded_to_configured_block_size)). A
     PersistentVolumeClaim of `1G` is provisioned on its first try, and its
@@ -4536,14 +4639,13 @@ once all of those stages are in, unless the step names its stage.
     and mounts the volume's device again, and answers OK. The pod that held
     the old mount gets I/O errors until it is restarted. Before stage 5 the
     run logs in again under a volume in use, which is the window of
-    [question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), so it uses a volume whose data the lab can lose. The same holds for
-    XFS from stage 5 on, which mounts it with `nouuid` ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)). Where
+    [question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), so it uses an ext4 volume whose data the lab can lose. Where
     the lab cannot bring the case about, the case is recorded as such.
 31. **A pod that starts again on its node**
     ([impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out), [question 107](#107-td_plugin_node_stage_with_session_left_fails_until_stage_5)). A pod of a claim is deleted, and once its volume
     is unstaged, another pod of the same claim starts on the same node. From
     stage 5 on, its volume is staged, the pod sees the volume's data, and
-    the node holds one session to the volume's target. From stage 1 to
+    the node holds one session per successful portal for that target. From stage 1 to
     stage 4, its stage answers Internal and the pod does not start, which
     the run of each stage records as the gap that question 107 accepts, and
     ends by logging the session out by hand, so that later runs on the node
@@ -4557,23 +4659,39 @@ once all of those stages are in, unless the step names its stage.
     second apart, and logs after each a Warn line that names that process
     by its PID and its command. It then logs out of the target, deletes its
     node records, and answers Internal, naming the path. Once the process
-    ends, the unstage is sent again. If the logout took the device, the
-    retry names the path and leaves the mount in place, and once the lab
-    clears that mount, the next retry answers OK. If the mount can still be
-    identified, the retry unmounts it and answers OK. With `--unmountattempts=2` the node tries twice. With two
-    mounts of the volume's device stacked at the path by hand, the unstage
-    unmounts both, logs out and answers OK. The unit tests take a mounter
-    that refuses every unmount, and one that holds two mounts at the path.
+    ends, send the unstage again. If the logout removed the backing block
+    device, verify that the retry unmounts the stale mount, finishes the
+    requested target's cleanup and returns OK. Exercise the same recovery
+    after an external logout. A repeat on the cleared path must return OK.
+    If the original device still exists and matches the volume, the retry
+    uses the usual ownership check. With a continuously
+    busy mount and `--unmountattempts=2`, expect two refused attempts.
+    Separately, set `--unmountattempts=1` and stack two mounts of volume A
+    at its staging path by hand. A single NodeUnstageVolume must remove
+    both, then log out of A's target, delete its node records and return OK.
+    In the node unit test assert that logout occurs only after the second
+    successful unmount. An identical retry must also return OK.
 
     A retry for volume A runs against mounts of A and B at one path
     ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)). With B alone, it answers OK and unmounts
     nothing. With A above B, it unmounts A alone and answers OK, and a
     repeat leaves B mounted and usable. In both cases the cleanup touches
     only A's target, and B keeps its sessions and node records. With B
-    above A, it answers an error that names the path, and unmounts, logs
-    out and deletes nothing. So does it with a device that cannot be
-    identified. A unit test changes the visible mount from A to B after a
-    refused attempt, and no retry or forced unmount acts on B.
+    above A, assert `Internal` and a message identifying the path and the
+    covering mount. For a mount of unknown ownership whose device still
+    exists, assert `Internal`
+    and a message explaining what could not be verified at that path.
+    In both cases check that the node issues no unmount, logout or
+    node-record deletion. A unit test changes the visible mount from A to B after a
+    refused attempt, and no retry or forced unmount acts on B. Also test
+    a stack with A above B and another A beneath B. The unstage removes the
+    top A, sees B covering the remaining A, and returns `Internal` with B's
+    mount and A's session intact.
+    Cover the stale-mount exception in the node tests. With a stale layer
+    above a live mount of B, remove only the stale layer and leave B usable.
+    Repeat the check before a forced unmount with B now on top and verify
+    that no unmount acts on B. A sysfs read error or a major-zero mount
+    of unknown ownership must return `Internal` without unmount or logout.
 33. **A target of another prefix whose name ends with the same hash**
     ([impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out), [question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)). From stage 5 on. A second target is made by hand on the
     appliance, named with another prefix, `:` and the hash of the ID of a
@@ -4605,9 +4723,10 @@ once all of those stages are in, unless the step names its stage.
     clone. The unit tests of the two items take the same cases.
 35. **A snapshot used, listed and deleted right after its create**
     ([impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool), [impl_plugin_ctrl_create_snapshot_checks_name_in_pool](#impl_plugin_ctrl_create_snapshot_checks_name_in_pool), questions [135](#135-td_plugin_driver_snapshot_search_and_new_snapshot_read_tried_7_times_1s_apart) and [145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted)).
-    From stage 4 on: the tests need the content source that CreateVolume
-    answers and the entry that ListSnapshots by ID answers, which stage 4
-    brings. In stage 3 the unit tests below show the search and its tries.
+    Stage 3 implements snapshot lookup and retries. Stage 4 supplies the
+    CreateVolume content source and the ListSnapshots entry the suite
+    checks. Stage 7 unit tests cover the lookup and retry cases below.
+    Run the three `csi-sanity` cases after stage 8 is complete.
     csi-sanity's test of CreateVolume "from an existing
     source snapshot" makes a snapshot and at once a volume from it
     (csi-test v5.6.0, `pkg/sanity/controller.go:471-506`). The lab runs it
@@ -4689,382 +4808,9 @@ default.
 ### Open questions
 [Open_questions](#open-questions)
 
-Questions 149 to 158 and 160 are open, and question 159 has a decision
-below. They come from [review 15](../../review/2026-12-13-adr-0003-readiness-review-15.md)
+No questions remain open. Questions 149 to 163 came from [review 15](../../review/2026-12-13-adr-0003-readiness-review-15.md)
 and its [addendum](../../review/2026-12-13-adr-0003-readiness-review-15-addendum.md).
 [Advice](#advice) maps each finding to its question.
-
-- **149. Does question 142 override part of question 145, though 145 has
-  the higher number?**
-
-  [Question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name) holds the rule that a later question, with a higher
-  number, wins where two questions disagree. Question 145 was numbered
-  after question 142, but decided before it. The two disagree on one
-  point:
-  - [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted) reads that for an ID `sx_` and a hash "the empty search of
-    question 118 still follows": a lookup that reads the whole pool;
-  - [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name) says that it supersedes "the references to that
-    fallback in questions 135 and 145". A call looks for an ID only as an
-    exact name.
-
-  The body follows question 142: no call reads the whole pool to find an
-  ID ([impl_plugin_ctrl_snapshot_found_by_search_of_the_pool](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool)). The user's words in question 142
-  say the same.
-
-  The question is open for one reason:
-  - By the rule as written, question 145 wins, and the body contradicts
-    it. The rule says nothing of a question that overrides one with a
-    higher number.
-
-  The choices:
-  - decide here that question 142's lookup by the exact name holds, and
-    that no call reads the whole pool to find an ID: the rule stays as
-    written, and the body does not change;
-  - add to the rule that a question overrides one with a higher number
-    when it says so: the rule changes for every later question.
-
-- **150. Does a volume satisfy a capability whose file system type differs
-  from the one on its disk?**
-
-  [Question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported) counts its own case as the ninth departure from a MUST. A
-  CreateVolume that asks for ext4 and xfs gets one ext4 volume, and the
-  specification asks for a volume that satisfies "ALL of the capabilities
-  specified in this list". [Question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds) has the stage mount a disk with the
-  type that the disk holds, whatever type the capability names. On that
-  ground, ValidateVolumeCapabilities confirms ext4 and xfs together, and
-  GetCapacity gives the pair the pool's free space
-  ([impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build)).
-
-  Kubernetes sends a case of the same kind, and [Testing](#testing) step 4 runs it:
-  1. A claim with fstype xfs gets an xfs volume. A snapshot is made of it.
-  2. A new claim with fstype ext4 is made from that snapshot.
-  3. CreateVolume, with one capability of ext4, answers OK. The new volume
-     holds xfs.
-  4. The PersistentVolume says ext4, the stage mounts xfs, and the pod
-     sees xfs.
-
-  The question is open for two reasons:
-  - The two readings do not fit together. If an xfs disk does not satisfy
-    a capability of ext4, step 3 breaks the same MUST as question 148's
-    case, and nothing declares it. If it does, question 148's case is no
-    departure, and the count is eight.
-  - ValidateVolumeCapabilities "SHALL return `confirmed` only if all the
-    volume capabilities specified in the request are supported"
-    ([ValidateVolumeCapabilities](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#validatevolumecapabilities)). It confirms ext4 and xfs for a volume
-    that holds one of them (`review/2026-12-13-adr-0003-readiness-review-15.md`, finding 3).
-
-  The choices:
-  - read that a disk satisfies only a capability of its own type: the
-    ninth departure grows to a volume made from a source of another type,
-    and to the confirmations of ValidateVolumeCapabilities and
-    GetCapacity. The count stays nine. No code changes;
-  - read that the stage satisfies every supported type, since it mounts
-    what the disk holds: question 148's case is no departure, and the
-    count goes back to eight. No code changes;
-  - have ValidateVolumeCapabilities leave a request of two different
-    types unconfirmed, and GetCapacity give it 0: the two calls answer as
-    the specification asks, and the first choice still covers the volume
-    made from a source. A few lines in the commit of the capability item.
-
-- **151. Should every answer about a volume name the file system type
-  that CreateVolume chose for it?**
-
-  [Question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported) has CreateVolume choose one type when the capabilities
-  of its request name several. It puts the type in the volume context,
-  under the key `csi.joviandss.open-e.com/fstype`, and the node formats an
-  empty disk with it. The controller keeps the choice nowhere: it works it
-  out again from each request. The specification says: "A volume uniquely
-  identified by `volume_id` SHALL always report the same volume_context"
-  (the `Volume` message of
-  [CSI v1.9.0](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume)).
-
-  Two answers report another context:
-  1. A CreateVolume asks for xfs and ext3. The controller provisions a
-     blank volume and returns xfs for its first format. The controller
-     can restart before the volume is first staged.
-  2. A create for the same name arrives with ext3 first. The controller
-     finds the volume, and checks its size and its source alone
-     (`VolumeComply`, `pkg/controller/controllerplugin.go:424-491`). It
-     answers OK, with the key ext3.
-  3. ListVolumes reports the volume with no context at all
-     (`pkg/controller/listers.go:218-224`, `:264-270`).
-
-  The repeat of step 2 differs in its capabilities, which the
-  specification counts among what makes a repeat compatible. It asks for
-  AlreadyExists when the volume "is incompatible with the specified ...
-  `volume_capabilities`" ([CreateVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume-errors)). Today no repeated
-  CreateVolume compares capabilities (`review/2026-12-13-adr-0003-readiness-review-15.md`, finding 1).
-
-  The question is open for two reasons:
-  - Kubernetes sends one type in every capability of a request, so its
-    volumes never get the key. Only another CO, or a request written by
-    hand, meets the case. csi-sanity sends no type.
-  - To answer the same context every time, the controller has to keep the
-    choice with the volume on JovianDSS. This document has not looked for
-    a field of the REST API that can hold it.
-
-  The choices:
-  - declare both answers under What "compliant" means, beside the ninth
-    departure: no code; a CO that caches the context of a volume can get
-    two contexts for it;
-  - keep the choice with the volume on JovianDSS, answer every repeat and
-    ListVolumes from it, and answer AlreadyExists to a repeat whose types
-    choose another: one more write at each create and one more read at
-    each repeat and list, once a field is found;
-  - set no key, and let the capability of the first stage choose the type
-    of an empty disk: the context never changes, and a volume asked for
-    with two types takes the type of the pod that stages it first. This
-    changes question 148.
-
-- **152. Should the CLI's `controller createvolume` keep working after
-  stage 4?**
-
-  From stage 4, CreateVolume answers InvalidArgument to a capability that
-  has neither a mount nor a block access type
-  ([impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build); [Testing](#testing) step 5). The CLI
-  builds its capabilities with `GetVolumeCapability`, which sets an access
-  mode and no access type (`pkg/controller/controllerplugin.go:1094-1106`),
-  and sends them on every create (`cmd/controller/createVolume.go:76`).
-  `make container` puts the CLI into the image (`Makefile:71`).
-  1. A person runs `jdss-csi-cli controller createvolume` after stage 4.
-  2. CreateVolume answers InvalidArgument.
-  3. The CLI panics on the error (`cmd/controller/createVolume.go:110-112`).
-
-  Today the command works. Dead code keeps `GetVolumeCapability` because
-  the CLI calls it, and this document says that the CLI's tools keep
-  working. No
-  text names the break.
-
-  The question is open for one reason:
-  - Either choice changes what the shipped image does.
-
-  The choices:
-  - give `GetVolumeCapability` a mount access type with no file system
-    type, so the CLI asks for a mount volume of ext4: two lines, in the
-    commit of the capability item;
-  - accept the break, and name it in the changelog of
-    [impl_docs_guides_changelog_and_upgrade_notes](#impl_docs_guides_changelog_and_upgrade_notes): no code; the CLI's
-    create stops working.
-
-- **153. Should a first stage format an empty disk whose capability is a
-  writer, but whose mount flags hold `ro`?**
-
-  [Question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only) chose to format a new volume at its first stage
-  "whatever its mode", and to mount it read-only after. The item runs the
-  node's own `mkfs` only for the access mode SINGLE_NODE_READER_ONLY
-  ([impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)). Every other mode leaves the
-  format to the mount library. The library takes a mount as read-only
-  when one of its options is `ro`. On a disk that holds no file system it
-  then formats nothing, and answers `UnformattedReadOnly`
-  (k8s.io/mount-utils v0.30.0, `mount_linux.go:519-534`, `:550-554`).
-  1. A user makes a new, empty volume. Its PersistentVolume has the mode
-     ReadWriteOnce, which is SINGLE_NODE_WRITER, and the mount option
-     `ro`.
-  2. NodeStageVolume logs in, waits for the disk, and reads it.
-  3. The mode is a writer's, so the stage leaves the format to the
-     library. The library answers `UnformattedReadOnly`.
-  4. The stage answers Internal, and logs out.
-  5. Every retry finds the same empty disk. The pod never starts.
-
-  The question is open for one reason:
-  - The item follows the mode, where question 131 says "whatever its
-    mode". The verification of `f80937e` (correction 3) and the fifteenth
-    review (finding 4) both found the gap.
-
-  The choices:
-  - run the node's own `mkfs` on a verified blank disk when the stage
-    mounts it read-only, whether SINGLE_NODE_READER_ONLY or the effective
-    mount flag `ro` makes it read-only. A
-    few lines and one unit test; the volume is formatted once, and
-    mounted read-only;
-  - keep the item, and declare the case: no code; such a volume stages
-    only once a writable stage has formatted it.
-
-- **154. What should the unstage do when its attempts run out right after
-  an unmount that succeeded?**
-
-  [Question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out) counts each unmount as one attempt, `--unmountattempts`
-  of them. Step 1 of the unstage ends in one of three ways: no mount of
-  the volume is left, and the unstage goes on; the volume is still on
-  top after refused unmounts, and the unstage logs out under question
-  124; or another volume covers the requested one, or ownership cannot be established,
-  and the unstage answers an error
-  ([impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out), [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)).
-  1. `--unmountattempts` is 1. Two mounts of volume A are stacked at its
-     staging path, as a node upgraded without a drain can hold
-     ([risk 13](#risks)).
-  2. The one attempt unmounts the top mount, and succeeds. The second
-     mount of A shows.
-  3. No attempt is left. Nothing was refused, and the owner is known.
-     None of the three ways applies.
-
-  The question is open for one reason:
-  - The item does not say what the call answers then
-    (`review/2026-12-13-adr-0003-readiness-review-15.md`, finding 5).
-
-  The choices:
-  - count only the refused unmounts as attempts: an unmount that succeeds
-    uses none, so the unstage removes every mount of A in one call;
-  - answer Internal, and leave the session and the node records: the
-    CO's retry starts the attempts again, and a stack of mounts takes one
-    retry for each `--unmountattempts` of them.
-
-- **155. Which gRPC code should unstage return when another volume covers
-  the requested volume or mount ownership cannot be established?**
-
-  The unstage item says "return an error naming the path", and
-  [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount) says "the call returns an error". Neither names a
-  code. If only B is mounted and A is demonstrably absent, the node
-  finishes A's cleanup and returns OK under Q147. Step 4 of the item
-  answers Internal to "a step that fails"
-  ([impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)). The kubelet sends the unstage again,
-  with backoff, after either code.
-
-  The question is open for one reason:
-  - The code is an answer of the plugin, and no decision gives it.
-
-  The choices:
-  - answer Internal, as step 4 does: the message names the path and the
-    mount that was found;
-  - answer FailedPrecondition: the code says that the node is not in the
-    state that the call needs, which is what happened; the message is the
-    same.
-
-- **156. Should the unstage unmount a mount at its staging path whose
-  disk is gone?**
-
-  An iSCSI logout removes the disk, and leaves its mount. The stage takes
-  such a mount, with no entry under `/sys/dev/block`, for the volume's own
-  stale mount, and unmounts it ([question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)). The unstage reads the
-  owner of a mount from its disk's session in sysfs. A mount without a
-  disk has no session, so the unstage cannot tell its owner, and answers
-  an error ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)). Before question 147, the unstage of question
-  124 unmounted it, and answered OK.
-  1. Volume A is staged on node N, and a pod uses it.
-  2. An operator logs A's session out on N, or the host's `iscsid`
-     restarts and logs out. The disk goes, and the mount stays.
-  3. The pod is deleted, and NodeUnpublishVolume removes its bind.
-  4. NodeUnstageVolume finds a mount without a disk at the path, and
-     answers an error on every retry.
-  5. A stays attached to N. A pod of the same ReadWriteOnce claim on
-     another node waits until an operator unmounts the path on N.
-
-  [Risk 30](#risks) and [Testing](#testing) step 32 declare the same state after the
-  unstage's own logout of question 124, and have the operator clear it.
-
-  The question is open for one reason:
-  - A logout that the plugin did not make leads to it too, and nothing
-    declares that.
-
-  The choices:
-  - take a mount at the requested path that has no disk for the volume's
-    own stale mount, as the stage does: unmount it and go on. This
-    narrows question 147's "cannot determine", and a few lines change;
-  - keep question 147, and widen risk 30 to any logout that the plugin did
-    not make: no code; an operator clears each such path by hand.
-
-- **157. When a stage fails after a login, should it delete the node
-  records of the target's other addresses?**
-
-  From stage 5, the stage makes the node record of every address of the
-  target first, and then logs in, in rounds ([question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)). When no
-  login succeeds, it deletes every record it made. When a later step
-  fails, such as the read of the disk, the check of its type or the
-  mount, the stage logs out as a failed mount does. Today that logs out
-  of the one address and deletes its record
-  (`pkg/node/iscsi_stage.go:113-114`;
-  [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)). Question 136 reads that
-  "the records of the other addresses stay until the unstage deletes
-  them". An unstage follows only a stage that succeeded.
-  1. A target has the addresses P1 and P2. The stage makes both records.
-  2. P1 logs in. The disk holds btrfs, so the stage answers
-     FailedPrecondition ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)).
-  3. The stage logs out of P1 and deletes its record. The record of P2
-     stays.
-  4. The pod moves to another node, and no unstage comes to this one.
-  5. The record of P2 stays on the node. Where the host's `iscsid.conf`
-     sets `node.startup` to `automatic`, the host logs in to P2 at its
-     next boot. Both steps 4 and 5 are unconfirmed: the kubelet's code
-     was not read again, and the default of `node.startup` differs by
-     distribution.
-
-  The question is open for one reason:
-  - Question 136 did not decide what a failure after the login does with
-    the other records.
-
-  The choices:
-  - delete every record that the stage made, as it does when no login
-    succeeds: one more step on each failure, and a retry makes the
-    records again;
-  - keep the records, and declare that they stay until a later stage and
-    unstage of the volume on that node: no code; a node can keep records,
-    and log in at boot, to targets it no longer uses.
-
-- **158. Should this release protect NAS clones against snapshot deletion,
-  or leave kub-testing D15 to the NFS decision record?**
-
-  [Question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named) lets the NFS build's DeleteSnapshot delete only a
-  snapshot whose name is in a form that the plugin gives. The NFS driver
-  sends the DELETE first, and looks for clones only when JovianDSS
-  answers that the snapshot is busy (`pkg/driver/nfs_driver.go:589`,
-  `:600-613`). JovianDSS answers 204 to a NAS snapshot that has a clone,
-  and deletes the clone with it, and the clone's share too unless
-  `keep_shares` is sent (jdss-rest-api-spec,
-  `empirical/hurl/notes/jdss1-v4.md:519-526`; kub-testing D15). This is
-  the finding `dataloss_plugin_driver_nfs_delete_snapshot_destroys_volumes_cloned_from_it`, which
-  [Future work: the NFS build](#future-work-the-nfs-build) leaves to the record on the NFS build.
-  1. A claim is made from a snapshot through the NFS build. Its volume is
-     a clone of that snapshot.
-  2. The VolumeSnapshot is deleted, which Kubernetes allows while the
-     claim exists.
-  3. DeleteSnapshot sends the DELETE. JovianDSS answers 204, and deletes
-     the snapshot, the claim's volume and its share.
-
-  A snapshot that a person makes in the form `s_` passes the check of
-  question 126 too (`review/2026-12-13-adr-0003-readiness-review-15.md`, finding 2).
-
-  The question is open for two reasons:
-  - The NFS build shares the controller, so the commits of this document
-    ship to it, while it keeps a delete that destroys a volume.
-  - By the user's account the NFS build does not work at present, and the lab
-    cannot run an NFS cycle (kub-testing TOOL10).
-
-  The choices:
-  - leave it to the record on the NFS build, as Future work says: no
-    work; a volume made from a snapshot is lost with the snapshot's
-    delete;
-  - have the NFS driver read the snapshot's clones before its DELETE, and
-    answer FailedPrecondition, naming them, when it has one: one more
-    request on each delete of the NFS build, and only unit tests show it.
-
-- **160. Question 146 uses the word "restore". May that one word be
-  changed, although question 146 is decided?**
-
-  This question is about one word. No answer of the plugin changes.
-
-  Two rules of the user meet in one sentence:
-  1. On 2026-12-10 the user asked that this document not say "restore",
-     since the word reads as putting a volume back to an earlier state
-     ([Advice](#advice)). The plugin never does that. It makes a new volume
-     from a snapshot, and this document says so in those words.
-  2. The user also asked that a decided question is never changed, not
-     even with a note.
-  3. [Question 146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name) was decided on 2026-12-13, after the first rule. Its
-     Decision says: "If it exists, restore uses it and deletion applies
-     to it". There "restore" means a CreateVolume that makes a new volume
-     from that snapshot.
-  4. The first rule asks for that word to go, and the second rule keeps it.
-
-  Every other "restore" of this document has gone, apart from quotes of
-  the user's own words and Kubernetes' field `restoreSize`.
-
-  The choices:
-  - change the word, so that the sentence reads "If it exists, a new
-    volume can be made from it, and deletion applies to it": the only
-    change ever made to a decided question, as an exception to the
-    second rule;
-  - keep the word: question 146 stays as it was decided, and this
-    document keeps that one "restore".
 
 ### Tactical decisions
 [Tactical_decisions](#tactical-decisions)
@@ -5932,6 +5678,10 @@ Should the first stage also remove the directory that a failed node publish leav
 
 **Decision**
 Stage 1 also fixes [bug_plugin_node_publish_failure_leaves_target_path](#bug_plugin_node_publish_failure_leaves_target_path). A node publish that fails leaves no directory behind. The node preset of csi-sanity then runs from stage 1 on.
+
+[Q161](#161-td_lab_csi_sanity_starts_after_stage_8) supersedes the
+timing of the node preset. Stage 1 fixes the directory cleanup. The lab
+runs the preset after stage 8.
 
 **Original decision**
 > 36 please remove dir that laft after failure
@@ -7727,6 +7477,8 @@ the user, on 2026-11-30: the first choice. Question 98 keeps its first answer, a
 
 #### 106 `td_plugin_node_xfs_mounted_with_nouuid`
 
+[Q164](#164-td_plugin_iscsi_ext4_only) defers XFS support and the `nouuid` option to a following ADR.
+
 **Question**
 Should the node mount XFS file systems with `nouuid`? XFS refuses to mount a file system whose UUID a mounted one already holds ("Filesystem has duplicate UUID"). A volume made from a volume or from a snapshot is a copy of its source, its UUID included, so it cannot be staged on a node where its source is staged ([question 66](#66-td_plugin_ctrl_clone_grown_to_requested_size_and_no_capacity_of_zero), [question 81](#81-td_plugin_node_stage_grows_file_system_to_device)). After [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device) unmounts a stale XFS mount, a pod that still holds the old mount keeps the old file system alive, so the fresh mount of the same volume fails until that pod is gone. Other CSI drivers mount XFS with `nouuid`. ext4 does not check the UUID.
 
@@ -8300,6 +8052,8 @@ questions [13](#13-td_plugin_shared_code_changes_both_builds), [73](#73-td_plugi
 Code: `pkg/node/nodeplugin.go:153-161` (`NodeUnstageVolume`); `pkg/node/host.go:104-116` (`FormatMountVolume`), `:217-220` (`UmountVolume`); `app/joviandssplugin/main.go:97-109` (the flags); `deploy/joviandss/iscsi/joviandss-csi-node.yaml:112` (the mount of the host's `/`)
 
 #### 125 `td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs`
+
+[Q164](#164-td_plugin_iscsi_ext4_only) narrows the supported list to ext4. Other iSCSI filesystems are deferred under T28.
 
 **Question**
 What should the plugin do with a volume larger than its source whose file system the stage does not grow? The stage grows ext3, ext4 and xfs, and for another type logs at Info and goes on ([impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)). The node's image formats ext2, vfat and exfat as well (`deploy/container/centos.Dockerfile:6`), and the mount library grows none of the three (k8s.io/mount-utils v0.30.0, `resizefs_linux.go:60-68`). It grows btrfs, but the image holds no btrfs-progs (`:7-8`). The controller refuses a volume larger than its source only for SINGLE_NODE_READER_ONLY ([question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range)). So a volume made from a source with a type such as ext2, asked to be larger, is grown on the appliance and shown to its pod at the size of its source, where the record declares that departure only for a mount whose flags hold `ro` ([question 104](#104-td_plugin_node_read_only_mount_not_grown)). The stage also decides by the type that the capability names, while the library's `NeedResize` reads the format of the disk: an ext2 disk staged with the type ext4, or with none, answers Internal after its mount, and on every retry (`review/2026-12-10-adr-0003-readiness-review-12.md`, finding 8).
@@ -9149,6 +8903,8 @@ Code: `pkg/driver/iscsi_driver.go:373`, `:399`, `pkg/driver/nfs_driver.go:453`, 
 
 #### 141 `td_plugin_node_stage_mounts_disk_with_file_system_it_holds`
 
+[Q164](#164-td_plugin_iscsi_ext4_only) supersedes the choice among on-disk filesystems. Only existing ext4 may be staged.
+
 **Question**
 A disk that holds one supported file system, staged with a capability that names another type or none, never mounts. Should the stage mount the disk's own type, or refuse the difference?
 
@@ -9427,11 +9183,10 @@ the user, on the first choice, with a change of their own for
 ListSnapshots. "Issue 1" and "issue 2" are the cases 1 and 2 of the
 question. The author reads five things into the answer:
 
-- "ListSnapshots should not retry": one search by the ID. For an ID `sx_`
-  and a hash, the empty search of [question 118](#118-td_plugin_driver_every_snapshot_id_is_its_name) still follows. It is the lookup of a
-  name of more than 128 bytes, which the first search cannot match, and
-  not a second try. A list by an ID that no snapshot has no longer takes
-  6 s more.
+- ListSnapshots sends one search for the requested snapshot ID and compares
+  each returned name with the complete ID, including an ID of the form
+  `sx_<hash>`. If no name matches, it returns an empty list immediately
+  ([question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name)).
 - The answer names ListSnapshots alone, so CreateVolume from a snapshot
   keeps the tries of question 135. csi-sanity makes a volume from a
   snapshot right after its create (`pkg/sanity/controller.go:471-506`).
@@ -9631,6 +9386,331 @@ questions [94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers
 
 Code: `pkg/controller/controllerplugin.go:504-509` (the volume context of the reply), `:523-527` (the check of the capabilities); `pkg/node/host.go:113` (the type of the format)
 
+#### 149 `td_plugin_ctrl_list_snapshots_by_id_uses_one_exact_name_search`
+
+**Question**
+How should Q145 describe a ListSnapshots lookup for an ID of the form `sx_<hash>`?
+
+**Choices**
+
+- Correct Q145's explanation to follow Q142's exact-name lookup.
+- Change the general precedence rule for numbered decisions.
+
+**Decision**
+Correct the explanation in [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted). The supplied ID is the snapshot's
+name on JovianDSS. ListSnapshots returns an empty list when its single
+search finds no exact match.
+
+**Original decision**
+> fix description in 145
+
+**Decided by**
+The user directed the correction to Q145.
+
+**References**
+[question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name), [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted) and the [snapshot lookup procedure](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool).
+
+#### 150 `td_plugin_iscsi_rejects_conflicting_filesystem_types`
+
+[Q164](#164-td_plugin_iscsi_ext4_only) limits supported types to ext4 and requires the same disk check even when the request omits the type.
+
+**Question**
+What should the iSCSI plugin do when one volume request asks for incompatible
+filesystems, or when a requested filesystem differs from that of a snapshot?
+
+**Choices**
+
+- Select a supported filesystem from the list as in [question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported).
+- Reject a request that cannot be satisfied with one filesystem.
+- For a snapshot of unknown format, require proof of compatibility before
+  provisioning, or check the disk at stage before mounting.
+
+**Decision**
+Reject conflicting filesystem types in either order. For comparing the list,
+an omitted type uses the ext4 default. Repeated capabilities with one type
+remain valid if their other fields are supported. CreateVolume rejects the
+conflict before provisioning with InvalidArgument. Validation leaves the
+request unconfirmed, and the available capacity for it is zero.
+
+CreateVolume may provision a volume from a snapshot whose filesystem is
+unknown. NodeStageVolume compares an explicit filesystem requirement with
+the filesystem on disk and returns FailedPrecondition before mounting or
+modifying a mismatch. When all types were omitted, a verified blank disk
+uses ext4 and an existing supported filesystem is mounted in its own type.
+
+**Original decision**
+> no, it should fail
+>
+> 2 fail before mounting
+>
+> please drop multi fs requests
+
+**Decided by**
+The user chose the pre-mount check for a snapshot whose type is unknown and
+dropped support for requests that need more than one filesystem. The list
+comparison retains the existing ext4 default for an omitted type.
+
+**References**
+[Controller checks](#impl_plugin_ctrl_capabilities_checked_per_build),
+[node filesystem check](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts),
+and [Testing](#testing) steps 4 and 5.
+
+#### 151 `td_plugin_node_stage_honors_snapshot_create_filesystem`
+
+[Q164](#164-td_plugin_iscsi_ext4_only) supersedes the requirement for a per-volume filesystem store. Ext4 applies equally to explicit and omitted types.
+
+**Question**
+If CreateVolume requires ext4 for a volume made from an XFS snapshot and
+NodeStageVolume omits the filesystem type, should the node mount it?
+
+**Choices**
+
+1. Keep the original ext4 requirement and fail before mounting.
+2. Use the empty type in the stage request and mount the existing XFS disk.
+
+**Decision**
+The explicit type from CreateVolume still applies. The node returns
+FailedPrecondition naming ext4 and XFS before mounting or modifying the
+disk, including on retry. When both calls omit the type, the node mounts
+the existing XFS filesystem.
+
+Keep the original volume context durably by volume ID. The origin of a
+clone identifies its snapshot and cannot tell whether the caller asked
+for ext4. Compatible CreateVolume retries and ListVolumes must return the
+original context after a restart. A same-name create incompatible with
+the existing volume returns AlreadyExists. The storage question was subsequently resolved by [Q164](#164-td_plugin_iscsi_ext4_only).
+
+**Original decision**
+> 1
+
+**Decided by**
+The user chose to enforce the filesystem requested at creation.
+
+**References**
+[Q150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types),
+[node filesystem check](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts),
+[Testing](#testing) step 4, and the
+[CSI volume context](https://github.com/container-storage-interface/spec/blob/v1.9.0/csi.proto#L550-L565).
+
+#### 152 `td_plugin_cli_create_volume_requests_mount_access`
+
+[Q164](#164-td_plugin_iscsi_ext4_only) retains the empty type in the CLI request. The node accepts only ext4 when staging the resulting volume.
+
+**Question**
+How should the shipped CLI create volumes once CreateVolume validates the access type?
+
+**Choices**
+
+1. Have the CLI request mount access and leave the filesystem unspecified.
+2. Leave the CLI request as it is and document that the command fails validation.
+
+**Decision**
+Keep `jdss-csi-cli controller createVolume` working. Its capability builder
+sets a mount access type for each of the two single-node modes it already
+requests. Leave the filesystem type empty in both entries. For iSCSI this
+allows a new blank disk to use the ext4 default and a volume created from
+an XFS snapshot to mount as XFS when staging also omits the type.
+
+**Original decision**
+> 1
+
+**Decided by**
+The user chose to fix the CLI request in stage 4.
+
+**References**
+[Stage 4 capability checks](#impl_plugin_ctrl_capabilities_checked_per_build),
+[Testing](#testing) step 5, `cmd/controller/createVolume.go:76` and
+`pkg/controller/controllerplugin.go:1095`.
+
+#### 153 `td_plugin_node_formats_blank_disk_before_effective_read_only_mount`
+
+**Question**
+Should NodeStageVolume initialize a verified blank iSCSI disk when the
+access mode permits writing but the mount options request read-only access?
+
+**Choices**
+
+1. Format the disk once, then mount it read-only.
+2. Fail the read-only stage until a writable stage formats the disk.
+
+**Decision**
+Apply the first-stage rule of [Q131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)
+to a writer whose effective mount option is `ro`. After the stage verifies
+the device and finds it blank, the node creates the filesystem and mounts
+it read-only. A compatible filesystem already on disk goes straight to
+the read-only mount. A retry or a later stage reuses it.
+
+**Original decision**
+> 1
+
+**Decided by**
+The user selected formatting on the first read-only stage.
+
+**References**
+[Stage 5 read-only mounts](#impl_plugin_node_stage_mounts_reader_only_volume_read_only),
+[Q104](#104-td_plugin_node_read_only_mount_not_grown) and [Testing](#testing) step 28.
+
+#### 154 `td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path`
+
+**Question**
+If unmounting volume A exposes another mount of A at the requested staging
+path, should the node remove it during the same NodeUnstageVolume call?
+
+**Choices**
+
+1. Continue unmounting verified layers of A. Count only refused attempts
+   toward the retry limit.
+2. Count successful unmounts toward the limit and return Internal if a
+   further layer of A remains when the limit is reached.
+
+**Decision**
+Remove all verified mounts of the requested iSCSI volume at its staging
+path in one call. After each success, check the newly visible mount's
+owner before unmounting again. Once the volume is absent from the path,
+clean up its target sessions and node records and return OK.
+
+The retry limit counts refused attempts in that call. If refusals exhaust
+the limit while the requested volume is still verified on top, apply
+[Q124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out).
+If another volume covers the requested one, or ownership is uncertain,
+stop before logout as [Q147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount) requires.
+
+**Original decision**
+> please unmount all mount on unstage request
+
+**Decided by**
+The user chose to remove every mount of the volume at its staging path.
+
+**References**
+[Stage 5 unstage procedure](#impl_plugin_node_unstage_logs_out),
+[Testing](#testing) step 32 and
+[review 15](../../review/2026-12-13-adr-0003-readiness-review-15.md), finding 5.
+
+#### 155 `td_plugin_node_unstage_returns_internal_when_mount_ownership_blocks_cleanup`
+
+**Question**
+Which gRPC status should iSCSI NodeUnstageVolume return if a mount of
+another volume covers the requested one, or the mount's owner is unknown?
+
+**Choices**
+
+1. Return `Internal`.
+2. Return `FailedPrecondition`.
+
+**Decision**
+Return `Internal` in both cases. The error identifies the staging path and
+the mount that blocked cleanup, with the ownership information available
+to the node. Stop before the next unmount, iSCSI logout or node-record
+deletion. If the stack contains only mounts verified to belong to other
+volumes, finish the requested volume's target cleanup and return OK on success.
+
+**Original decision**
+> 1
+
+**Decided by**
+The user chose `Internal` for both ownership failures.
+
+**References**
+[Q147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount),
+[Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path),
+[stage 5 unstage procedure](#impl_plugin_node_unstage_logs_out) and [Testing](#testing) step 32.
+
+#### 156 `td_plugin_node_unstage_unmounts_stale_mount_without_block_device`
+
+**Question**
+Should iSCSI NodeUnstageVolume remove a mount left at its staging path
+after the backing block device disappears?
+
+**Choices**
+
+1. Treat the mount as stale, unmount it and continue target cleanup.
+2. Return `Internal` and leave the mount for an operator to remove.
+
+**Decision**
+Apply the missing-device check already used by stage under
+[Q103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device).
+The visible mount must be at the exact staging path in the request, and
+the node must confirm that its nonzero-major device has no entry in host
+sysfs. The path then identifies which volume's cleanup should proceed,
+even though the former owner's session can no longer be verified.
+
+After unmounting, inspect the next visible mount. If its device exists,
+check ownership before acting on it. If both ownership and device
+disappearance remain unconfirmed, return `Internal` under
+[Q155](#155-td_plugin_node_unstage_returns_internal_when_mount_ownership_blocks_cleanup).
+Clean up sessions and node records only for the target of the requested volume.
+
+**Original decision**
+> 1
+
+**Decided by**
+The user chose automatic cleanup of the stale mount.
+
+**References**
+[Stage 5 unstage procedure](#impl_plugin_node_unstage_logs_out),
+[Q147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount),
+[Risks](#risks) item 30 and [Testing](#testing) step 32.
+
+#### 157 `td_plugin_node_failed_stage_cleans_up_its_own_sessions_and_records`
+
+**Question**
+When login succeeds but the staging mount fails, which portal sessions
+and node records should NodeStageVolume clean up?
+
+**Choices**
+
+1. Log out all sessions opened by the failed attempt and delete all node
+   records it created, including those at portals where login failed.
+2. Clean up the portal selected for the mount and leave the other
+   sessions and records for a later unstage.
+
+**Decision**
+Choose the first option. Preserve sessions and records that predate the
+attempt. A reused node record may have a newly opened session. In that case
+log out the session and retain the record. The RPC returns the original
+mount failure, even when all cleanup succeeds. This cleanup applies when
+no staging mount remains and the call context permits it.
+
+**Original decision**
+> yes
+
+**Decided by**
+The user approved removing all sessions and records acquired by the failed
+stage while preserving those it reused.
+
+**References**
+[Stage 5 login and mount](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts),
+[Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal),
+[Q166](#166-td_plugin_node_stage_attempts_mount_when_filesystem_is_unspecified)
+and [Testing](#testing) step 14.
+
+#### 158 `td_plugin_nfs_snapshot_clone_protection_deferred_to_nfs_adr`
+
+**Question**
+Where should the plugin address the loss of NFS clones when a NAS snapshot is deleted?
+
+**Choices**
+
+1. Track the fix in D15 for the NFS decision record.
+2. Add clone protection to the NFS snapshot delete path during the iSCSI work.
+
+**Decision**
+Defer the NFS fix. [D15, plugin backlog item 61](../../review/backlog.md#d15)
+tracks the case in which deleting a NAS snapshot destroys a restored
+volume and its share. The future NFS ADR owns the behavior and its tests.
+
+**Original decision**
+> nfs is out of a scope for this adr
+> please create and issue that will be addresed later
+
+**Decided by**
+The user assigned the issue to future NFS work.
+
+**References**
+[Future work on the NFS build](#future-work-the-nfs-build),
+[Q126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)
+and [the original D15 finding](../../review/2026-11-24-master-review-and-live-cycles.md#2b-data-loss).
+
 #### 159 `td_plugin_driver_snapshot_name_over_128_bytes_has_no_id`
 
 **Question**
@@ -9655,6 +9735,246 @@ The user. For a snapshot, this decision supersedes the rename of question 142. T
 **References**
 [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name), [question 24](#24-td_plugin_driver_snapshot_id_within_128_bytes), [impl_docs_guides_changelog_and_upgrade_notes](#impl_docs_guides_changelog_and_upgrade_notes), [Testing](#testing) step 34, and `review/2026-12-13-adr-0003-readiness-review-15-addendum.md`, finding 4. The REST API has no PUT under `volumes/<volume>/snapshots/<snapshot>` (jdss-rest-api-spec, `v4/d` and `v4/typespec`).
 
+#### 160 `td_docs_create_volume_from_snapshot_terminology`
+
+**Question**
+How should the documentation describe `CreateVolume` with a snapshot as its source?
+
+**Decision**
+Use “create a new volume from a snapshot.” For example, if A has snapshot
+S, creating B from S gives B its own volume ID and the contents captured
+in S. A keeps its current contents.
+
+[Q146](#146-td_plugin_driver_saved_snapshot_handle_is_a_literal_name)
+determines which snapshot a saved handle identifies. Its historical wording
+“restore uses it” describes supplying that exact snapshot to `CreateVolume`.
+The original decision text is preserved.
+
+**Original decision**
+> there was problem in adr, when word 'restore' was used to describe 'create volume from snapthos' that is clearly wrong
+
+**Decided by**
+The user clarified the terminology. The standing rule for decided questions
+preserves the historical wording.
+
+**References**
+[Snapshot lookup](#impl_plugin_ctrl_snapshot_found_by_search_of_the_pool) and
+[CreateVolume response](#impl_plugin_ctrl_create_volume_answers_source_and_size).
+
+#### 161 `td_lab_csi_sanity_starts_after_stage_8`
+
+**Question**
+When should the snapshot lookup and retry tests in step 35 run?
+
+**Decision**
+Stage 7 unit tests cover the snapshot lookup and retries implemented in
+stage 3. Start `csi-sanity` on the repaired plugin after all eight stages
+are complete, including stage 8 documentation. This timing applies to all
+presets and to the three individual snapshot cases in step 35.
+
+**Original decision**
+> csi-sanity will be started after all code is implemented
+
+> and by code this means after stage 8(documentation if Im not mistaken)
+
+**Decided by**
+The user set the start of `csi-sanity` and clarified that completion
+includes stage 8. Q128 sets the timing of the unit tests.
+
+**References**
+[Stage 7 unit tests](#stage-7-unit-tests), [stage 8 documents](#stage-8-documents),
+[Q36](#36-td_plugin_node_publish_leftover_directory_fixed_in_first_stage) and
+[Testing](#testing) step 35.
+
+#### 162 `td_docs_checker_preserves_verbatim_quotations`
+
+**Question**
+Can the ADR checker validate the committed record while preserving the user's verbatim decisions?
+
+**Decision**
+Exclude Markdown blockquote lines from the wording check. Keep the same
+check for the author's prose. A clean checkout must pass with the original
+quotations in Q125 and Q158. Adding the same wording to an ordinary
+paragraph must still cause the checker to fail.
+
+**Decided by**
+The user requested completion of the checker verification.
+
+**References**
+[Checker](tools/check_record.py),
+[Q125 quotation](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)
+and [Q158 quotation](#158-td_plugin_nfs_snapshot_clone_protection_deferred_to_nfs_adr).
+
+#### 163 `td_docs_kub_testing_registry_verified`
+
+**Question**
+Do the external issue tracker and design registry reflect the snapshot and unstage decisions?
+
+**Decision**
+Verified the updated working-tree entries in `kub-testing` on 2026-12-14.
+T27 and the snapshot registry now use exact appliance names, including
+saved handles. They cover the 128-byte limits for the snapshot and its
+parent volume. T27 remains open for its original CreateVolume retry defect.
+The unstage entry requires an ownership check before each unmount and
+limits logout to the requested volume's target. It covers stacked mounts,
+confirmed stale mounts, uncertain ownership and refused unmounts.
+
+T28 and the stage entries now assign support beyond ext4 to a following
+ADR. T29 schedules the repeated `csi-sanity` cases after stage 8. The NFS
+snapshot clone-loss issue already exists as D15.
+
+**Decided by**
+The user supplied the checkout. The tracker and registry were checked
+against the recorded decisions.
+
+**References**
+`kub-testing/ISSUES.md` (D15 and T27–T29), `kub-testing/issues/design-items.md`,
+`kub-testing/issues/data-loss.md` (D15) and
+[review 15 addendum, finding 22](../../review/2026-12-13-adr-0003-readiness-review-15-addendum.md#22-kub-testing-is-behind-questions-142-146-and-147).
+
+#### 164 `td_plugin_iscsi_ext4_only`
+
+**Question**
+Does the controller need to retain a volume's filesystem choice across restarts?
+
+**Decision**
+The iSCSI build supports only ext4. Accept mount
+requests that specify ext4 or omit the type. Controller publish sends
+`"ext4"` or `"undefined"`, respectively, in `publish_context["fs_type"]`
+under [Q167](#167-td_plugin_iscsi_publish_context_carries_filesystem_type).
+The node checks the verified disk in both cases. It mounts existing ext4,
+formats a verified blank disk as ext4, and returns FailedPrecondition on
+an existing non-ext4 filesystem before modifying it. This applies equally
+to imported volumes and volumes created from a snapshot.
+
+The filesystem requires no per-volume store or create-time context key.
+A restart, a repeated CreateVolume, or ListVolumes requires no filesystem
+choice to be recovered. The separate, pre-existing difference between
+CreateVolume and ListVolumes for other request parameters is documented
+in [review 11](../../review/2026-12-09-adr-0003-readiness-review-11.md).
+Support for additional iSCSI filesystems is assigned to a following ADR
+under T28, including XFS-specific mount handling.
+
+**Original decision**
+> q164 please make ext4 the only supported file system
+> adding more file systems will be done in following adr
+
+**Decided by**
+The user chose ext4 and deferred additional filesystems.
+
+**References**
+[Controller capability checks](#impl_plugin_ctrl_capabilities_checked_per_build),
+[node filesystem check](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts),
+[Testing](#testing) steps 4 and 5, and [future work](#future-work-features-the-plugin-does-not-offer).
+
+#### 165 `td_plugin_node_stage_attempts_login_at_every_portal`
+
+**Question**
+When an iSCSI target has several portals, which logins should the node try
+and how many must succeed to stage the volume?
+
+**Choices**
+
+1. Stop trying portals as soon as one login succeeds.
+2. Try every portal and proceed if at least one succeeds.
+
+**Decision**
+For a new stage in stage 5, prepare the records for all target portals,
+then complete a login round across them. Retain all established sessions.
+One successful login is sufficient to move on to device verification and
+a single staging mount. A failed login at a different portal does not
+fail the stage. Return OK when staging completes. A later filesystem or
+mount failure still returns its own error.
+
+This supersedes the first-success stopping rule in
+[Q136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds).
+The one-second retry interval, seven-round limit after all-portal failures,
+RPC deadline, and already-mounted retry behavior still apply. Open
+question 157 covers cleanup on failure after login.
+
+**Original decision**
+> it should try to login into both(all if there are more)
+> if at least one sceeds --- operation should succeed
+
+**Decided by**
+The user directed the node to try every portal and accept partial login success.
+
+**References**
+[Stage 5 login and mount](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)
+and [Testing](#testing) steps 14, 15 and 33.
+
+#### 166 `td_plugin_node_stage_attempts_mount_when_filesystem_is_unspecified`
+
+[Q164](#164-td_plugin_iscsi_ext4_only) narrows this decision to ext4. The node checks an existing disk and rejects a different filesystem before mounting.
+
+**Question**
+Should an iSCSI stage reject an existing filesystem outside ext3, ext4
+and xfs when no filesystem type was requested?
+
+**Choices**
+
+1. Reject the detected type before trying the mount.
+2. Attempt the mount and use its outcome.
+
+**Decision**
+When NodeStageVolume omits the filesystem type and the snapshot has no
+explicit type recorded by CreateVolume, let the host mount the existing
+filesystem. Return OK if the mount succeeds and the other required staging
+steps complete. Return the mount error if it fails. An unsuccessful mount
+never authorizes formatting a disk that contains data.
+
+This changes the on-disk type check from
+[Q125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs).
+Ext4 remains the default format for a verified blank disk. The plugin
+continues to format and grow only ext3, ext4 and xfs. The explicit snapshot
+requirement in [Q151](#151-td_plugin_node_stage_honors_snapshot_create_filesystem)
+continues to apply when staging omits the type.
+
+**Original decision**
+> if fyle system was not specified, and mount succeed -- do not fail.
+> if mount fails --fail
+
+**Decided by**
+The user chose the mount result for an unspecified filesystem.
+
+**References**
+[Stage 5 filesystem check](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts),
+[Testing](#testing) step 4 and [Risks](#risks) item 29.
+
+#### 167 `td_plugin_iscsi_publish_context_carries_filesystem_type`
+
+[Q164](#164-td_plugin_iscsi_ext4_only) retains the `"undefined"` marker. The node checks for ext4 on disk even when the caller omits the type.
+
+**Question**
+How should iSCSI controller publish communicate an omitted filesystem type to the node?
+
+**Decision**
+For a mount volume, ControllerPublishVolume returns `fs_type` in its
+publish context. Its value is the explicitly requested filesystem type or
+`"undefined"` when the request omits it. NodeStageVolume uses this value
+when its own capability omits the type. The marker and a missing key in
+older publish contexts both mean that publish supplied no type.
+
+With no explicit requirement from stage, publish or snapshot creation,
+the node checks the verified device and tries to mount its existing
+filesystem. A successful mount satisfies this check. A failed mount fails
+the stage and preserves the disk. Only a verified blank disk takes the
+default first format of ext4. An explicit snapshot creation requirement
+still applies under [Q151](#151-td_plugin_node_stage_honors_snapshot_create_filesystem).
+
+**Original decision**
+> if fs was not specified, please place in context 'undefined' or similar so that node can check by itself and try to what volume already have
+
+**Decided by**
+The user requested an explicit marker for an omitted filesystem type.
+The controller uses the key `fs_type` and the literal `"undefined"`.
+
+**References**
+[Controller publish](#impl_plugin_ctrl_publish_port_defaults_to_3260),
+[node stage](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts),
+[Q166](#166-td_plugin_node_stage_attempts_mount_when_filesystem_is_unspecified)
+and [Testing](#testing) step 4.
+
 ## Relationship to other designs
 [Relationship_to_other_designs](#relationship-to-other-designs)
 
@@ -9671,7 +9991,7 @@ The user. For a snapshot, this decision supersedes the rename of question 142. T
     gRPC server (T15, [question 8](#8-td_plugin_panic_recovery_later_record)), one on a repeated CreateVolume from a
     snapshot that the plugin did not name, so that it answers as the first
     call did (T27, [question 117](#117-td_plugin_ctrl_repeated_create_from_snapshot_not_named_by_plugin_later_record)), one on file system types
-    other than ext3, ext4 and xfs in the iSCSI build (T28, [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)), and one on a
+    other than ext4 in the iSCSI build (T28, [Q164](#164-td_plugin_iscsi_ext4_only)), and one on a
     timeout for csi-snapshotter in the manifests (T23, [question 92](#92-td_plugin_csi_snapshotter_timeout_left_to_later_record));
   - a proposal to move the node's iSCSI steps to `csi-lib-iscsi` (T16,
     [question 14](#14-td_plugin_node_iscsi_code_kept));
@@ -9821,8 +10141,8 @@ Until that record, its DeleteSnapshot deletes only the snapshots that the
 plugin named, and answers FailedPrecondition to any other that ListSnapshots
 lists ([question 126](#126-td_plugin_nfs_delete_snapshot_deletes_only_snapshots_plugin_named)).
 JovianDSS deletes those clones, and their shares, in the first DELETE of
-the snapshot, which the driver sends before it looks for clones (kub-testing
-D15). The check is one of the name's form, so a snapshot that a person
+the snapshot, which the driver sends before it looks for clones
+([D15](../../review/backlog.md#d15), [Q158](#158-td_plugin_nfs_snapshot_clone_protection_deferred_to_nfs_adr)). The check is one of the name's form, so a snapshot that a person
 makes in the form `s_`, `sh_` or `sx_` passes it, and its clones go too.
 A NAS volume without a quota reads as size 0
 (`bug_plugin_driver_nas_quota_null_size_zero`). A NAS clone whose names are
@@ -9852,10 +10172,12 @@ topology, a volume limit per node, or the alpha features of the latest
 releases (GetSnapshot, volume health, snapshot metadata,
 ControllerGetNodeInfo). None of them is part of the problem. Raw block
 volumes are to come later (kub-testing T22,
-[question 89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type)), and so are file system types other than ext3, ext4
-and xfs (T28, [question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). NodeStageVolume
-tries each address of the target in turn with one session. That is where
-multipath would begin.
+[question 89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type)), and a following ADR will cover support for additional iSCSI
+filesystems, including ext3 and XFS (T28, [Q164](#164-td_plugin_iscsi_ext4_only)). NodeStageVolume
+keeps a session for every portal where login succeeded and stages one
+verified device path ([Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal)).
+Using those paths as one multipath device with automatic I/O failover
+remains future work.
 
 ### Future work: a timeout for csi-snapshotter
 [Future_work_a_timeout_for_csi-snapshotter](#future-work-a-timeout-for-csi-snapshotter)
@@ -10443,7 +10765,7 @@ answers. kub-testing T29 holds the work.
   Question 143 covers a delete retried against two snapshots of the same
   name. Question 131 supplies the first-format decision. The clone loss on
   a NAS snapshot delete already has an issue under [Future work: the NFS build](#future-work-the-nfs-build).
-  The comparison against the separate `kub-testing/issues` files is pending.
+  The later [Q163 verification](#163-td_docs_kub_testing_registry_verified) covers the separate `kub-testing/issues` files.
 - The user (2026-12-13): a snapshot whose name ends in a space is declared
   under risk 14, and ListSnapshots leaves it out, [question 140](#140-td_plugin_ctrl_list_snapshots_leaves_out_snapshot_name_ending_in_space). The author asked which of three readings "ignore it on
   snapshot listing" has, and the user chose that one. The two items of
@@ -10532,6 +10854,52 @@ answers. kub-testing T29 holds the work.
 - The user (2026-12-14) did not understand open question 160. It is
   rewritten in plain words, with the two rules in numbered steps and the
   cost of each choice. Its choices are the same.
+- On 2026-12-14 the user asked to list all remaining review follow-ups.
+  Questions 161 to 163 were opened for the timing of the
+  lookup tests, the committed checker and the external registry check.
+- On 2026-12-14 the user settled [question 149](#149-td_plugin_ctrl_list_snapshots_by_id_uses_one_exact_name_search) by correcting Q145’s description of a lookup by snapshot ID.
+- On 2026-12-14 the user confirmed for open question 150 that an ext4 request for a volume from an XFS snapshot must fail. Testing step 4 separates that case from a request that leaves the type empty.
+- On 2026-12-14 the user selected “2 fail before mounting” for Q150. The controller may provision the clone when the snapshot filesystem is unknown. The remaining question concerns validation and capacity for conflicting explicit types.
+- On 2026-12-14 the user settled [question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types) by dropping multi-filesystem requests. Q151 now covers stable volume context for valid snapshot-backed requests.
+- On 2026-12-14 the user confirmed that JovianDSS does not support creating
+  or deleting custom properties. The user then chose option 1 in
+  [Q151](#151-td_plugin_node_stage_honors_snapshot_create_filesystem).
+  An empty stage type preserves the explicit create-time requirement.
+  Question 164 tracks the choice of durable storage.
+- On 2026-12-14 the user selected option 1 for
+  [Q152](#152-td_plugin_cli_create_volume_requests_mount_access). The CLI
+  supplies mount access and leaves the filesystem choice open.
+- On 2026-12-14 the user selected option 1 for
+  [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount).
+  A writer requesting a read-only mount may initialize a verified blank disk.
+- On 2026-12-14 the user settled [Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path).
+  One unstage call continues through successive mounts of the same volume
+  at its staging path, even with `--unmountattempts=1`.
+- On 2026-12-14 the user selected option 1 in
+  [Q155](#155-td_plugin_node_unstage_returns_internal_when_mount_ownership_blocks_cleanup).
+  The procedure and Testing step 32 specify the `Internal` status and message.
+- On 2026-12-14 the user selected option 1 in
+  [Q156](#156-td_plugin_node_unstage_unmounts_stale_mount_without_block_device).
+  Unstage removes a mount at the requested path once it confirms that
+  the backing block device has disappeared.
+- On 2026-12-14 the user clarified the login rule in [Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal). Complete the round across all portals and accept any successful login. Q157 now concerns failure after that round.
+- On 2026-12-14 the user selected the mount result for an existing filesystem
+  with no explicit type ([Q166](#166-td_plugin_node_stage_attempts_mount_when_filesystem_is_unspecified)). Q157 uses a failed mount as its cleanup example.
+- On 2026-12-14 the user accepted [Q157](#157-td_plugin_node_failed_stage_cleans_up_its_own_sessions_and_records). After a mount failure, stage cleans up resources acquired by the attempt across all portals.
+- On 2026-12-14 the user deferred NAS snapshot clone protection to the NFS ADR
+  ([Q158](#158-td_plugin_nfs_snapshot_clone_protection_deferred_to_nfs_adr)). The follow-up retains its existing identifier, D15.
+- The user clarified that `CreateVolume` creates a new volume from the supplied snapshot.
+  [Q160](#160-td_docs_create_volume_from_snapshot_terminology) records the terminology and explains the historical wording in Q146.
+- The user set the first `csi-sanity` run after completion of stage 8
+  documentation. [Q161](#161-td_lab_csi_sanity_starts_after_stage_8) applies
+  that timing to every preset and to the snapshot cases in Testing step 35.
+- The user requested an explicit marker in the publish context so the node
+  can use a disk's existing filesystem when the type is omitted.
+  [Q167](#167-td_plugin_iscsi_publish_context_carries_filesystem_type) records the key and its value.
+- The user chose ext4 as the only iSCSI filesystem and deferred additional
+  types to a following ADR. [Q164](#164-td_plugin_iscsi_ext4_only) removes the need to store a filesystem
+  choice across controller restarts. The publish marker still distinguishes
+  an explicit ext4 request from an omitted type.
 - The user (2026-11-29): the shipped example configurations set
   `idletimeout` to 120 s, [question 58](#58-td_plugin_example_configurations_set_idletimeout_120s). The limit of 128 characters holds for
   a volume, and a clone may have a name of that length
@@ -11201,7 +11569,8 @@ if cp.nodes != nil {
      driver: iscsi.csi.joviandss.open-e.com
 -    volumeHandle: vp_pv-test # This must be unique.
 +    volumeHandle: v_pv-test # This must be unique.
-     fsType: ext3
+-    fsType: ext3
++    fsType: ext4
      readOnly: false
 --- a/deploy/example/nfs/pv-test.yaml
 +++ b/deploy/example/nfs/pv-test.yaml
@@ -11218,7 +11587,8 @@ if cp.nodes != nil {
      driver: iscsi.csi.joviandss.open-e.com
 -    volumeHandle: vp_pv-test # This must be unique.
 +    volumeHandle: v_pv-test # This must be unique.
-     fsType: ext3
+-    fsType: ext3
++    fsType: ext4
      readOnly: false
 new file mode 100644
 --- /dev/null
@@ -12639,7 +13009,7 @@ new file mode 100644
 +}
 ```
 
-**[impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build)**, stage 4. It also takes out the check of the volume context (`pkg/controller/controllerplugin.go:1024-1027`), which tested the capabilities a second time. It removes the field `vCap` and the variable `supported`, which the lists of the builds replace. A capability without an access mode keeps its access type. GetCapacity answers 0 to a capability the build does not support. It breaks `TestCreateVolumeWhenTheVolumeCannotBeRead` (`pkg/controller/volumes_test.go:97`), whose capability has no access mode. The lists of the builds and `UnsupportedCapability` go into the new file `pkg/common/accessmodes.go`, and ControllerPublishVolume checks its capability with it ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). `UnsupportedCapability` judges a capability without an access type by its mode alone: the item answers InvalidArgument to it outside ValidateVolumeCapabilities, and the implementation follows the item. In CreateVolume the diff refuses each capability whose file system type the build does not support, and answers the request's parameters as the volume context. The item judges the types of a request together, chooses one in `VolumeFsType`, and answers it in a copy of the parameters where the types differ ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)); the implementation follows the item. The diff leaves ControllerExpandVolume, ControllerModifyVolume and ControllerGetVolume with their empty Unimplemented (`pkg/controller/controllerplugin.go:1042`, `:1047`, `:1052`); the item gives each a message ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)), and the implementation follows the item.
+**[impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build)**, stage 4. It also takes out the check of the volume context (`pkg/controller/controllerplugin.go:1024-1027`), which tested the capabilities a second time. It removes the field `vCap` and the variable `supported`, which the lists of the builds replace. A capability without an access mode keeps its access type. GetCapacity answers 0 to a capability the build does not support. It breaks `TestCreateVolumeWhenTheVolumeCannotBeRead` (`pkg/controller/volumes_test.go:97`), whose capability has no access mode. The lists of the builds and `UnsupportedCapability` go into the new file `pkg/common/accessmodes.go`, and ControllerPublishVolume checks its capability with it ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). `UnsupportedCapability` judges a capability without an access type by its mode alone: the item answers InvalidArgument to it outside ValidateVolumeCapabilities, and the implementation follows the item. In CreateVolume the diff refuses each capability whose file system type the build does not support, and answers the request's parameters as the volume context. Every iSCSI mount capability must specify ext4 or omit the type. The node independently verifies ext4 on disk under [Q164](#164-td_plugin_iscsi_ext4_only). The diff leaves ControllerExpandVolume, ControllerModifyVolume and ControllerGetVolume with their empty Unimplemented (`pkg/controller/controllerplugin.go:1042`, `:1047`, `:1052`); the item gives each a message ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)), and the implementation follows the item.
 
 ```diff
 new file mode 100644
@@ -12689,11 +13059,11 @@ new file mode 100644
 +	}
 +)
 +
-+// iscsiFsTypes are the file system types of the iSCSI build: those that the
-+// node's image formats and the stage grows (question 125). An empty type is
-+// ext4, which the mount library formats. Other types are left for later
-+// (kub-testing T28). The NFS build formats nothing, and checks no type.
-+var iscsiFsTypes = []string{"", "ext3", "ext4", "xfs"}
++// The iSCSI build accepts ext4 or an omitted request type (question 164).
++// An omitted type still requires the node to check for ext4 on existing
++// disks. Only a verified blank disk can be formatted.
++// The NFS build performs its own capability checks.
++var iscsiFsTypes = []string{"", "ext4"}
 +
 +// SupportedFsType tells whether the iSCSI build supports the file system
 +// type fs, of a capability or of a disk.
@@ -12712,7 +13082,7 @@ new file mode 100644
 +		return "the access type block is not supported"
 +	}
 +	if PluginProtocol != NFS && !SupportedFsType(vc.GetMount().GetFsType()) {
-+		return fmt.Sprintf("the file system type %s is not supported: only ext3, ext4 and xfs",
++		return fmt.Sprintf("the file system type %s is not supported: only ext4 is supported",
 +			vc.GetMount().GetFsType())
 +	}
 +	modes := iscsiAccessModes
@@ -13911,7 +14281,7 @@ new file mode 100644
 ```diff
 --- a/pkg/controller/controllerplugin.go
 +++ b/pkg/controller/controllerplugin.go
-@@ -915,5 +915,10 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
+@@ -915,5 +915,15 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
  
  			(*context)["addrs"] = strings.Join(cp.iscsiEndpointCfg.Addrs, ",")
 -			(*context)["port"] = fmt.Sprintf("%d", cp.iscsiEndpointCfg.Port)
@@ -13921,6 +14291,11 @@ new file mode 100644
 +				port = 3260
 +			}
 +			(*context)["port"] = fmt.Sprintf("%d", port)
++			fsType := req.GetVolumeCapability().GetMount().GetFsType()
++			if fsType == "" {
++				fsType = "undefined"
++			}
++			(*context)["fs_type"] = fsType
  		} else if jcom.PluginProtocol == jcom.NFS {
  			(*context)["addrs"] = strings.Join(cp.nfsEndpointCfg.Addrs, ",")
 ```
@@ -14136,7 +14511,7 @@ new file mode 100644
  		return nil
 ```
 
-**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. It shows this item's change on the stage of `03fc012`, where the discovery command is still in place. Exit status 15 of the node record counts as success too, though open-iscsi 2.1.10 answers 0 there and writes the record again. After the mount, `growFileSystem` grows the file system to the size of the device ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)), for ext3, ext4 and xfs, the only types the iSCSI build supports ([question 125](#125-td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs)). Before the mount, `checkDiskFileSystem` refuses a disk of another type, with `jcom.SupportedFsType` of the diff of [impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build). It takes the flag `ro` as a whole flag, and mounts `xfs` without `nouuid`; the item also reads `ro` inside a flag of several options, the last of `ro` and `rw` winning, and mounts `xfs` with `nouuid` ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)), and the implementation follows the item. The diff mounts every disk with the capability's type, and `compareStagedMount` compares that type with the mount's. The item mounts a disk that holds a file system with the disk's own type, which `checkDiskFileSystem` reads, gives `nouuid` by the type it mounts, and leaves the type out of the comparison ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)); the implementation follows the item. The diff formats an empty disk with the type of the capability alone. The item formats it with the type that the volume context names under `csi.joviandss.open-e.com/fstype`, where the context names one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)), and the implementation follows the item. It runs its commands through `kexec.New()` here. Merged after the commands diff, it takes the call's runner in place of it, since `ResizeFs` runs `resize2fs` and `xfs_growfs` through its runner and not through the mount interface. The diff answers an existing mount without the grow, and takes read-only from the access mode alone: the item grows on that path too, and expects read-only for the mount flag `ro` as well, and the implementation follows the item. It compares no device: the device check, the Internal of a corrupted mount of the volume's own device or of one turned read-only by itself, and the unmount of a stale mount are stage 1's item ([question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage), [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), which no diff holds, and the implementation puts them before the comparison of this diff. The diff also looks at the staging path before it reads the publish context; the item reads the context first, as its step 1, and the implementation follows the item. One wait context, from `waitContext`, bounds the wait for the device and the read of its first 4 KiB, which `checkDeviceReads` runs in a goroutine for no longer than `--diskreadtimeout` (`jcom.DiskReadTimeout`, 60 seconds by default) before the format ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). A read that fails answers Internal and logs out; one that does not end in time answers the code of the context, and leaves the session. After a read that fails, and after a type that `checkDiskFileSystem` refuses, the diff runs the logout alone, where the item logs out as a failed mount does, which deletes the node record too (`pkg/node/iscsi_stage.go:113-114`); the implementation follows the item. The check that the device belongs to the volume's session and LUN is the item's: the diff's `waitForDevice` takes the link as soon as it exists, and the implementation follows the item. The check of step 1 on the name of the context's target is not in the diff ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item. The diff makes the record and logs in address by address; the item makes every record first, in which the first login to an address that does not answer gives up after one `login_timeout`, and tries the logins in 7 rounds ([question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)), and the implementation follows the item.
+**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. It shows this item's change on the stage of `03fc012`, where the discovery command is still in place. Exit status 15 of the node record counts as success too, though open-iscsi 2.1.10 answers 0 there and writes the record again. After the mount, grow a writable ext4 filesystem to the device size under [Q81](#81-td_plugin_node_stage_grows_file_system_to_device). Apply [Q164](#164-td_plugin_iscsi_ext4_only) to existing disks, verified blank disks and existing staging mounts. Step 3.4 covers data of unknown format. The example uses `kexec.New()`; the implementation runs `resize2fs` through the call's runner. Read each `ro` and `rw` option in order, including options inside comma-separated flags. The diff answers an existing mount without the grow, and takes read-only from the access mode alone: the item grows on that path too, and expects read-only for the mount flag `ro` as well, and the implementation follows the item. It compares no device: the device check, the Internal of a corrupted mount of the volume's own device or of one turned read-only by itself, and the unmount of a stale mount are stage 1's item ([question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage), [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), which no diff holds, and the implementation puts them before the comparison of this diff. The diff also looks at the staging path before it reads the publish context; the item reads the context first, as its step 1, and the implementation follows the item. One wait context, from `waitContext`, bounds the wait for the device and the read of its first 4 KiB, which `checkDeviceReads` runs in a goroutine for no longer than `--diskreadtimeout` (`jcom.DiskReadTimeout`, 60 seconds by default) before the format ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). A read that fails answers Internal and logs out; one that does not end in time answers the code of the context, and leaves the session. After a read that fails, and after a type that `checkDiskFileSystem` refuses, the diff runs the logout alone, where the item logs out as a failed mount does, which deletes the node record too (`pkg/node/iscsi_stage.go:113-114`); the implementation follows the item. The check that the device belongs to the volume's session and LUN is the item's: the diff's `waitForDevice` takes the link as soon as it exists, and the implementation follows the item. The check of step 1 on the name of the context's target is not in the diff ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item. The implementation also tracks the sessions and records created by the attempt for failed-mount cleanup ([Q157](#157-td_plugin_node_failed_stage_cleans_up_its_own_sessions_and_records)). The diff makes the record and logs in address by address; the item makes every record first, in which the first login to an address that does not answer gives up after one `login_timeout`, and tries up to seven rounds if every login fails ([Q136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)). The implementation finishes each round across all prepared portals and mounts once after any login succeeds ([Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal)).
 
 ```diff
 --- a/app/joviandssplugin/main.go
@@ -14291,7 +14666,7 @@ new file mode 100644
 +
 +	var diffs []string
 +	if mp.Type != fsType {
-+		diffs = append(diffs, fmt.Sprintf("file system %s, asked %s", mp.Type, fsType))
++		return status.Errorf(codes.FailedPrecondition, "Staging path %s holds %s, expected ext4", mp.Path, mp.Type)
 +	}
 +	if mountIsReadOnly(mp) != ro {
 +		diffs = append(diffs, fmt.Sprintf("read-only %t, asked %t", mountIsReadOnly(mp), ro))
@@ -14318,9 +14693,9 @@ new file mode 100644
 +			return nil
 +		}
 +	}
-+	// The device holds ext3, ext4 or xfs, as checkDiskFileSystem saw before
-+	// the mount (question 125). NeedResize reads the type from the device,
-+	// and grows each with resize2fs or xfs_growfs, which the image holds.
++	// The disk was checked before mounting. Only a writable ext4
++	// filesystem reaches the resize path. NeedResize checks whether
++	// resize2fs has work to do.
 +	// the call's runner once the commands diff is merged (question 60)
 +	r := mount.NewResizeFs(kexec.New())
 +	need, err := r.NeedResize(device, location)
@@ -14336,11 +14711,11 @@ new file mode 100644
 +	return nil
 +}
 +
-+// checkDiskFileSystem refuses a device that holds a file system of a type
-+// the build does not support (question 125): the stage would not grow it. A
-+// volume made from a source keeps its source's file system, whatever the
-+// capability names. A device with no file system is formatted with the
-+// capability's type, which the capability check has taken.
++// Check the disk before mounting or formatting it (question 164).
++// An ext4 signature is the only supported filesystem signature.
++// Step 3.4 separately requires proof that a device is blank before
++// first format. An inconclusive probe of a nonblank device must
++// fail without modifying it.
 +func checkDiskFileSystem(device string) error {
 +	// the call's runner once the commands diff is merged (question 60)
 +	m := mount.SafeFormatAndMount{Interface: mount.New(""), Exec: kexec.New()}
@@ -14350,7 +14725,7 @@ new file mode 100644
 +	}
 +	if !jcom.SupportedFsType(format) {
 +		return status.Errorf(codes.FailedPrecondition,
-+			"Device %s holds the file system %s, which the plugin does not support: only ext3, ext4 and xfs", device, format)
++			"Device %s holds the file system %s, which the plugin does not support: only ext4 is supported", device, format)
 +	}
 +	return nil
 +}
@@ -14450,7 +14825,7 @@ new file mode 100644
  	}
 ```
 
-**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. It adds `errors` to `host.go`, as the diff of [impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up](#impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up) does: keep one import when merging. The option `nouuid` of an XFS mount ([question 106](#106-td_plugin_node_xfs_mounted_with_nouuid)) and the mount with the type that the disk holds ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)) are the stage item's, and the implementation follows the item. The diff answers FailedPrecondition to a reader-only volume without a file system. The item formats it first with the node's own `mkfs`, then mounts it read-only ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)), and the implementation follows the item there too. The type of that format is the one that the stage item gives, the volume context's where it names one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)).
+**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. It adds `errors` to `host.go`, as the diff of [impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up](#impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up) does: keep one import when merging. Step 3.4 checks the disk for ext4 before a read-only mount. The diff answers FailedPrecondition to a reader-only volume without a file system. The implementation follows [Q131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only) and [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount). For either cause of read-only access, the node formats a verified blank disk before the read-only mount. Step 3.4 of the stage specifies the filesystem for the first format.
 
 ```diff
 --- a/pkg/node/host.go
@@ -14495,7 +14870,7 @@ new file mode 100644
  		return nil
 ```
 
-**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. The hash moves to `TargetNameHash` in `pkg/common`. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. `iscsiadm` exits with status 21 when it finds no session or no record, which counts as an empty list. Left out for length: the removal of `ISCSiUnStageVolume`, `UnStageVolume` and `UMountDevice`. Merged after the commands diff, `iscsiadmList` takes the call's context. The diff keeps today's one unmount, and returns before the logout when it fails. The item unmounts in attempts, logs the processes that hold the mount, and logs out when every attempt on a verified mount has failed ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)); the implementation follows the item. The diff also omits the per-mount ownership check required by [question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount). The diff matches each target whose name ends with `:` and the hash. The item matches the whole name, with the node's prefix from `--iqnprefix`, and the stage refuses a target of another name ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item.
+**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. The hash moves to `TargetNameHash` in `pkg/common`. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. `iscsiadm` exits with status 21 when it finds no session or no record, which counts as an empty list. Left out for length: the removal of `ISCSiUnStageVolume`, `UnStageVolume` and `UMountDevice`. Merged after the commands diff, `iscsiadmList` takes the call's context. The diff keeps today's one unmount, and returns before the logout when it fails. The item unmounts in attempts, logs the processes that hold the mount, and logs out when every attempt on a verified mount has failed ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)); the implementation follows the item. The implementation checks ownership before each unmount under [Q147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount) and continues through every verified layer under [Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path). It also unmounts a stale layer at the requested path when host sysfs confirms its device is gone ([Q156](#156-td_plugin_node_unstage_unmounts_stale_mount_without_block_device)). The diff matches each target whose name ends with `:` and the hash. The item matches the whole name, with the node's prefix from `--iqnprefix`, and the stage refuses a target of another name ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item.
 
 ```diff
 --- a/pkg/common/common.go
@@ -15130,7 +15505,7 @@ new file mode 100644
  
 ```
 
-**[impl_plugin_node_log_names_no_mount_flags](#impl_plugin_node_log_names_no_mount_flags)**, stage 5. The `ro` of a read-only stage goes last among the sensitive options, after the capability's mount flags, as the diff of [impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only) appends it to them: the library puts the plain options first (k8s.io/mount-utils v0.30.0, `mount_linux.go:327-331`), so an `ro` among them would lose to a flag `rw`. The library finds `ro` among the sensitive options too (`:519-534`), and its log writes `<masked>` for it. The option `nouuid` of `xfs` goes among the plain options.
+**[impl_plugin_node_log_names_no_mount_flags](#impl_plugin_node_log_names_no_mount_flags)**, stage 5. The `ro` of a read-only stage goes last among the sensitive options, after the capability's mount flags, as the diff of [impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only) appends it to them: the library puts the plain options first (k8s.io/mount-utils v0.30.0, `mount_linux.go:327-331`), so an `ro` among them would lose to a flag `rw`. The library finds `ro` among the sensitive options too (`:519-534`), and its log writes `<masked>` for it.
 
 ```diff
 --- a/deploy/dev/node.yaml
@@ -17651,7 +18026,7 @@ What the iSCSI build exposes.
 | kept alive | of a connection: left open after its request, for the next request to use |
 | kub-testing | the sibling repository that holds the lab's tests, the tracker and the registry of names |
 | lab | the Kubernetes cluster and the appliances that kub-testing runs the plugin on |
-| later record | a separate ADR for a subject this document leaves out: target access (kub-testing T14), panic recovery (T15), a timeout for csi-snapshotter (T23), a repeated CreateVolume from a snapshot that the plugin did not name (T27), and file system types other than ext3, ext4 and xfs in the iSCSI build (T28). The calls sent before the pool's list shows a new snapshot get one when testing shows a wrong answer of theirs (T29). The NFS build gets a record of its own as well, which has no item in the tracker yet ([Future work: the NFS build](#future-work-the-nfs-build)) |
+| later record | a separate ADR for a subject this document leaves out: target access (kub-testing T14), panic recovery (T15), a timeout for csi-snapshotter (T23), a repeated CreateVolume from a snapshot that the plugin did not name (T27), and support for filesystems other than ext4 in the iSCSI build (T28). The calls sent before the pool's list shows a new snapshot get one when testing shows a wrong answer of theirs (T29). The NFS build gets a record of its own as well, which has no item in the tracker yet ([Future work: the NFS build](#future-work-the-nfs-build)) |
 | later work | the work this document leaves to kub-testing's tracker: the later records, moving to `csi-lib-iscsi` (T16), mapping the REST codes (T18), fixing the connection reset (T19), reading the snapshot lists without a skip (T20), refusing a publish to a second node (T21), the block access type (T22), the check of a disk's SCSI ID and size (T24), the node's own decision to format a disk (T25), the publish's check of the staging mount (T26), the calls sent before the pool's list shows a new snapshot (T29), a snapshot whose name ends in a space (T30), the probe of the anchored search (T31), a command of the node that waits in the kernel (T32) and the zombies of killed commands (T33) |
 | legacy form | a name form that the plugin reads but no code writes: `v_` for a volume and `s_` for a snapshot (Table 1, [question 27](#27-td_plugin_driver_legacy_prefixes_read_as_own)). Questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names) make `s_` and `v_` the forms of new snapshots and volumes |
 | LUN | the logical unit of a target, here the zvol |
@@ -17666,7 +18041,7 @@ What the iSCSI build exposes.
 | physical name | an object's name on JovianDSS, as against its CSI ID. Since [question 142](#142-td_plugin_driver_existing_objects_addressed_by_exact_name) the two are the same string |
 | preset | a set of csi-sanity tests that kub-testing runs together. Controller A holds the tests of volumes and publish, and controller B those of snapshots. |
 | publish | ControllerPublishVolume, which makes the target and attaches the LUN. NodePublishVolume is called a node publish. |
-| publish context | the map ControllerPublishVolume answers and NodeStageVolume gets: here the target's IQN, its addresses, its port and the LUN |
+| publish context | the map ControllerPublishVolume returns to the node with the iSCSI connection details and the requested `fs_type`, or `"undefined"` when publish omits the type ([Q167](#167-td_plugin_iscsi_publish_context_carries_filesystem_type)) |
 | PVC | a PersistentVolumeClaim, a pod's request for a volume |
 | RBAC | the Kubernetes rules of what a sidecar may read and change |
 | readable name | a name on JovianDSS that shows the CSI name: `v_<name>` or `s_<name>`, or the form that holds the sanitized name, `vh_` or `sh_` (questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names)). A volume's has at most 128 characters ([question 48](#48-td_plugin_driver_new_volume_name_held_to_128_bytes)), and that of a snapshot that CreateSnapshot makes at most 113 ([question 55](#55-td_plugin_driver_snapshot_name_at_most_113_characters_else_hash_form)) |
@@ -17688,7 +18063,7 @@ What the iSCSI build exposes.
 | today's forms, today's format | the names an earlier release writes: `vp_` and `vb_` for a volume, `sp_` and `sb_` for a snapshot, and a snapshot ID made of the snapshot's name, a `_` and the base64 of its volume's name. Questions [43](#43-td_plugin_driver_new_snapshots_take_proxmox_plugin_names) and [44](#44-td_plugin_driver_new_volumes_take_proxmox_plugin_names) count the hash forms among them. [Question 51](#51-td_plugin_driver_todays_name_forms_no_longer_read) leaves the hash forms out. [Question 116](#116-td_plugin_driver_hash_forms_written_sx_and_vx) counts them in again: the plugin no longer reads `vs_` and `ss_`. |
 | VDS, SDS, descriptor | VDS is the volume's name on the appliance, and SDS the snapshot's. A descriptor is the plugin's object that holds a name with its forms (`pkg/driver/lunid.go`, `snapid.go`). |
 | verified mount | a mount at the staging path whose device the node has checked to be LUN 0 of the volume's target, through the device's session in sysfs ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)) |
-| volume context | the map CreateVolume answers, passed to the later calls on the volume. The iSCSI build names there, under `csi.joviandss.open-e.com/fstype`, the file system type it chose for a volume whose request named several ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)) |
+| volume context | static properties of a volume returned by CreateVolume and passed to later calls. The iSCSI filesystem check needs no per-volume property ([Q164](#164-td_plugin_iscsi_ext4_only)). |
 | volume handle | the volume ID a PersistentVolume holds, which the CO passes to every call on the volume |
 | VolumeAttachment | the Kubernetes object that records a volume attached to a node. The attacher acts on it. |
 | VolumeSnapshotContent | the Kubernetes object for one snapshot, which a VolumeSnapshot is bound to. Kubernetes makes one for each snapshot it takes; one made by hand names the ID of a snapshot that exists. |
@@ -17712,7 +18087,7 @@ Nine answers break a MUST of the specification on purpose:
   ([question 89](#89-td_plugin_ctrl_validate_capability_without_mode_keeps_its_access_type)). Both are REQUIRED fields of the request.
 - A repeated NodeStageVolume or NodePublishVolume that differs from what is
   mounted only in what the node does not compare: the mount flags of a
-  stage, but for `ro` and `rw` among them, the file system type that the capability of a stage names ([question 141](#141-td_plugin_node_stage_mounts_disk_with_file_system_it_holds)), and anything but read-only for a publish, answers OK, where
+  stage, but for `ro` and `rw` among them, and anything but read-only for a publish, answers OK, where
   [rule_csi_stage_or_publish_repeated_with_other_capability_answers_already_exists](#rule_csi_stage_or_publish_repeated_with_other_capability_answers_already_exists)
   asks for AlreadyExists ([question 78](#78-td_plugin_node_repeated_stage_or_publish_with_other_capability_answers_already_exists)).
 - A delete of a volume that an earlier release named in today's forms answers
@@ -17761,22 +18136,12 @@ Nine answers break a MUST of the specification on purpose:
   target it cannot reach ([rule_csi_call_on_missing_object_answers_not_found](#rule_csi_call_on_missing_object_answers_not_found), [question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)).
   NodeUnstageVolume and NodeUnpublishVolume answer OK when nothing of the
   volume is at their path, as the specification asks.
-- In the iSCSI build, CreateVolume takes a request whose mount
-  capabilities name several file system types, and makes a volume of one
-  type: ext4 when a capability names it or names none, and otherwise the
-  first type of the request that the build supports. It passes over a
-  type that the build does not support when another capability names a
-  supported one ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). The specification says of the capabilities of
-  the request that the plugin "MUST provision a volume that will satisfy
-  ALL of the capabilities specified in this list", and that "If ANY of
-  the specified volume capabilities are not supported by the SP, the call
-  MUST return the appropriate gRPC error code"
-  ([CreateVolume](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#createvolume), `volume_capabilities`; [rule_csi_missing_or_unsupported_field_answers_invalid_argument](#rule_csi_missing_or_unsupported_field_answers_invalid_argument)). Kubernetes gives
-  every capability of a request one type, and sends no CreateVolume with
-  several types. A stage whose capability names another supported type
-  mounts the volume with the type that it holds. A capability that names a
-  type that the build does not support answers InvalidArgument at
-  ControllerPublishVolume, and FailedPrecondition at NodeStageVolume.
+- An iSCSI CreateVolume from a snapshot whose filesystem is unknown can
+  succeed when the source contains a non-ext4 filesystem. CSI requires the
+  created volume to satisfy the requested capabilities. The node detects
+  that disk at stage and returns FailedPrecondition before mounting, for
+  both an ext4 request and an omitted type ([Q164](#164-td_plugin_iscsi_ext4_only), [Testing](#testing) step 4).
+  CreateVolume rejects an explicitly unsupported type before provisioning.
 
 Two answers do not follow a SHOULD:
 
@@ -17827,7 +18192,7 @@ it can make two csi-sanity tests fail. So compatibility waits on its fix
 
 | | |
 |---|---|
-| Requirement | the plugin answers InvalidArgument to a request with a required field missing. It answers the same to a request with a field it does not support, such as an access mode it does not offer. Four calls answer otherwise: three as their own sections of the specification give, and GetCapacity as the fields of its request imply. GetCapacity answers OK with an available capacity of 0 to a capability the build does not support, since it reports "the capacity of the storage that can be used to provision volumes that satisfy ALL of the specified `volume_capabilities`" ([GetCapacity](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#getcapacity); [question 94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers_zero)). ValidateVolumeCapabilities answers a capability it does not support with OK and no confirmation ([rule_csi_validate_confirms_only_supported_capabilities](#rule_csi_validate_confirms_only_supported_capabilities)). NodePublishVolume answers FailedPrecondition when it lacks its staging path ([NodePublishVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodepublishvolume-errors), "Staging target path not set"). The tables of NodeStageVolume and NodePublishVolume also give FailedPrecondition to "capabilities not supported by the volume" ("Exceeds capabilities"). The node calls answer FailedPrecondition to a capability that the build does not support, as those tables give, and ControllerPublishVolume answers InvalidArgument, as the Error Scheme gives ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). CreateVolume of the iSCSI build departs from the rule on purpose in one case: it passes over a file system type that the build does not support when another capability of the request names a supported one, and makes the volume ([question 148](#148-td_plugin_ctrl_several_fs_types_take_default_else_first_supported)). |
+| Requirement | the plugin answers InvalidArgument to a request with a required field missing. It answers the same to a request with a field it does not support, such as an access mode it does not offer. Four calls answer otherwise: three as their own sections of the specification give, and GetCapacity as the fields of its request imply. GetCapacity answers OK with an available capacity of 0 to a capability the build does not support, since it reports "the capacity of the storage that can be used to provision volumes that satisfy ALL of the specified `volume_capabilities`" ([GetCapacity](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#getcapacity); [question 94](#94-td_plugin_ctrl_get_capacity_of_unsupported_capability_answers_zero)). ValidateVolumeCapabilities answers a capability it does not support with OK and no confirmation ([rule_csi_validate_confirms_only_supported_capabilities](#rule_csi_validate_confirms_only_supported_capabilities)). NodePublishVolume answers FailedPrecondition when it lacks its staging path ([NodePublishVolume Errors](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#nodepublishvolume-errors), "Staging target path not set"). The tables of NodeStageVolume and NodePublishVolume also give FailedPrecondition to "capabilities not supported by the volume" ("Exceeds capabilities"). The node calls answer FailedPrecondition to a capability that the build does not support, as those tables give, and ControllerPublishVolume answers InvalidArgument, as the Error Scheme gives ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). The iSCSI controller applies these same RPC-specific results to conflicting mount filesystem types ([question 150](#150-td_plugin_iscsi_rejects_conflicting_filesystem_types)). |
 | Checked against | [specification, Error Scheme](https://github.com/container-storage-interface/spec/blob/v1.9.0/spec.md#error-scheme); csi-sanity's "should fail when no … is provided" tests |
 
 #### rule_csi_error_status_message_describes_the_failure

@@ -158,8 +158,10 @@ print("bare IDs:", dict(bare))
 # wording
 # the record must not call itself by its number; another record or design is cited by its number
 own = (m.group(1) if (m := re.match(r"(\d{4})-", ADR.name)) else r"\d{4}")
+# a quotation of someone's own words, such as an Original decision, is kept as written
+unquoted = "\n".join(l for l in lines if not l.startswith(">"))
 for w in (r"this design", r"this record", r"The design", r"the design's", rf"design {own}", rf"ADR {own}", r"this ADR", r"earlier text", r"earlier list", r"as listed above"):
-    k = len(re.findall(w + r"\b", t, flags=re.I))
+    k = len(re.findall(w + r"\b", unquoted, flags=re.I))
     if k:
         problems.append(f"wording {w!r}: {k}")
 print("this document:", len(re.findall(r"this document\b", t, flags=re.I)))
