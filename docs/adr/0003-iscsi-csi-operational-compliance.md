@@ -2539,7 +2539,7 @@ creates of one snapshot name).
 ### Stage 5: the node
 [Stage_5_the_node](#stage-5-the-node)
 
-The node's calls after stage 1: the checks of a request, the stage, the read-only stage, the unstage, publish and unpublish, NodeExpandVolume and the capabilities, the commands that stop with their call, the lock, and the mount flags kept out of the log. The commit of the publish item comes after that of the commands item: the cleanup of a failed bind unmounts with the call's mounter, which the commands item adds ([question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path)). The commit of the commands item comes first of the stage: the stage, the reader-only stage and the unstage run their commands with the call's runner and mounter. The stage commit introduces the node flag `--iqnprefix`, the shared target-name and mount-ownership helpers, the wait context, the empty-list exit status, the effective read-only check, and the logout of a volume's target, which a failed stage and the unstage both call ([question 170](#170-td_plugin_node_failed_stage_cleans_up_what_earlier_attempts_left)). Apply the read-only stage and unstage patches after it. The stage commit also shares the controller’s prefix validation with node setup. Its error follows the earlier startup error path.
+The node's calls after stage 1: the checks of a request, the stage, the read-only stage, the unstage, publish and unpublish, NodeExpandVolume and the capabilities, the commands that stop with their call, the lock, and the mount flags kept out of the log. The commit of the publish item comes after that of the commands item: the cleanup of a failed bind unmounts with the call's mounter, which the commands item adds ([question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path)). The commit of the commands item comes first of the stage: the stage, the reader-only stage and the unstage run their commands with the call's runner and mounter. The stage commit introduces the node flag `--iqnprefix`, the shared target-name and mount-ownership helpers, the wait context, the empty-list exit status, the effective read-only check, and the logout of a volume's target, which a failed stage and the unstage both call ([question 170](#170-td_plugin_node_failed_stage_cleans_up_what_earlier_attempts_left)). Apply the diffs of the read-only stage and the unstage after it. The stage commit also shares the controller's prefix validation with node setup. Its error follows the earlier startup error path.
 
 #### impl_plugin_node_requests_checked_before_any_action
 
@@ -2630,7 +2630,7 @@ log out as a failed mount does, and format nothing. `blkid` answers a device it 
 one, and the library then formats it. The library keeps the decision to format a disk that is mounted writable, and the node runs `mkfs` on a verified blank disk when either the access mode or the mount options require read-only access ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only)). A format after a read error stays a risk ([risk 23](#risks)); the disk's SCSI ID and size are left for later ([question 110](#110-td_plugin_node_format_left_to_mount_library_for_now), [question 111](#111-td_plugin_node_disk_scsi_id_and_size_checked_later)) ([bug_plugin_node_device_not_waited_for_after_login](#bug_plugin_node_device_not_waited_for_after_login), [question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5)).
 
 Before any command, look at the staging path, as stage 1 does: a mount of
-another device that exists answers AlreadyExists, a stale one is unmounted ([question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), and a corrupted mount of the volume's own device, or one whose file system turned read-only by itself, answers Internal, before any comparison or grow. When it is a mount of the volume's
+another device that exists, a disk that no iSCSI session holds included, answers AlreadyExists, a stale one is unmounted ([question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), and a corrupted mount of the volume's own device, or one whose file system turned read-only by itself, answers Internal, before any comparison or grow. When it is a mount of the volume's
 device, compare that mount with the request as well, as the node's mounter
 lists it (`List`, `/proc/mounts`). For a repeat stage of the requested
 volume, check the filesystem of the mount before accepting or growing it.
@@ -2730,6 +2730,8 @@ The stage then does the steps of stage 1
       or premature EOF returns FailedPrecondition. A read or command
       failure returns Internal, and cancellation returns the call's status.
       This adds one full-device read when first formatting a blank volume.
+      Whether the node reads the whole disk, which [question 110](#110-td_plugin_node_format_left_to_mount_library_for_now)
+      leaves to the mount library, is open ([Open questions](#open-questions), question 172).
       Only a verified blank disk may be formatted as
       ext4, including on first stage for a read-only mount
       ([Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount)).
@@ -2878,7 +2880,11 @@ of [question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_
 1. Inspect the mounts at the requested staging path in `/proc/self/mountinfo`.
    For iSCSI, identify the visible mount and check its device against the
    requested volume's full target name and LUN 0. Use the same sysfs
-   device-to-session check as the stage. Use the mount IDs and parent IDs
+   device-to-session check as the stage. A mount whose device number is 0,
+   as a btrfs file system shows, names no disk: check the disk that its
+   source names, a path under `/dev`, as the stage does
+   ([question 168](#168-td_plugin_node_stage_mounts_existing_filesystem_when_no_type_is_named)). A source that names no disk, and a disk that no
+   iSCSI session holds, leave the owner unknown. Use the mount IDs and parent IDs
    to distinguish stacked mounts at that exact path. If the path has no
    mount, or every mount there is known to belong to another volume,
    continue to step 2.
@@ -4217,7 +4223,7 @@ shipped sidecars fail on the lab. This document does not bring risks 5, 6,
 | `pkg/node/iscsi_stage.go` | [impl_plugin_node_stage_fails_when_no_address_logs_in](#impl_plugin_node_stage_fails_when_no_address_logs_in); the earlier session, the records of every address and the logins in rounds, the wait context, the wait for the device, the check of its session and LUN and the check that it reads, and the commands; the logout in place of `ISCSiUnStageVolume`, which a failed stage calls too ([question 170](#170-td_plugin_node_failed_stage_cleans_up_what_earlier_attempts_left)); the code of a failed read-only stage kept | 1, 5 |
 | `pkg/node/host.go`, `pkg/node/publish.go`, `pkg/node/stage.go` | the read-only stage, the check of the file system on existing disks (questions 164 and 168) and first format on verified blank disks (question 164), the mount checks, the unpublish and the unstage; the mount and the format that stop with their call; the mount flags masked in the library's error | 5 |
 | `pkg/node/stage_device.go`, `pkg/node/blank_linux.go` (new) | Shared mount-table decoding and target/LUN checks, selection of a verified device, grow on retry and the zero check before ext4 format | 5 |
-| `deploy/container/centos.Dockerfile`, `deploy/container/centos-dev.Dockerfile` | Install `diffutils` for the node's blank-device comparison | 5 |
+| `deploy/container/centos.Dockerfile`, `deploy/container/centos-dev.Dockerfile` | Install `diffutils` for the node's blank-device comparison, whose question is open (question 172) | 5 |
 | `pkg/node/holders.go` (new) | the unmount attempts of the unstage, ownership checks before each iSCSI unmount and removal of every verified layer at the staging path (questions 147 and 154), and the lookup of the processes that hold a mount in `/host/proc`, for [impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out) ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)) | 5 |
 | `pkg/node/callmount.go` (new) | the command and the mounter of a call, each command in a process group of its own, and the runner of the mount library ([question 129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)), for [impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call) | 5 |
 | `pkg/rest/rproxy_test.go`, `pkg/rest/calls_test.go` | the unit tests that two items of stage 6 change | 6 |
@@ -4872,7 +4878,8 @@ the current code before the first implementation commit.
     read of a new snapshot that finds it only at its third try.
 36. **A snapshot name asked for on another volume right after its create**
     ([impl_plugin_ctrl_create_snapshot_checks_name_in_pool](#impl_plugin_ctrl_create_snapshot_checks_name_in_pool), [risk 34](#risks), [question 145](#145-td_plugin_ctrl_list_snapshots_by_id_searches_once_lag_cases_accepted)).
-    From stage 3 on. The step shows whether the name check of
+    The pairs that the lab sends run from stage 3 on, and the `csi-sanity`
+    test after stage 8 ([question 161](#161-td_lab_csi_sanity_starts_after_stage_8)). The step shows whether the name check of
     CreateSnapshot misses a snapshot that the pool's list does not show
     yet. Make two volumes. Take a snapshot of the first, and send at once,
     with no other call between, a CreateSnapshot of the same name with the
@@ -4930,11 +4937,12 @@ default.
 ### Open questions
 [Open_questions](#open-questions)
 
-One question is open. Questions 149 to 160 came from [review 15](../../review/2026-12-13-adr-0003-readiness-review-15.md)
+Two questions are open. Questions 149 to 160 came from [review 15](../../review/2026-12-13-adr-0003-readiness-review-15.md)
 and its [addendum](../../review/2026-12-13-adr-0003-readiness-review-15-addendum.md), questions 161 to 163 from the list of what was
 left of them, and questions 164 to 167 from the user's answers on the file
 system type. Questions 168 to 171 came from a review of the commits that
-recorded questions 149 to 167.
+recorded questions 149 to 167, and question 172 from a review of the
+commit that recorded questions 168 to 170.
 [Advice](#advice) maps each finding to its question.
 
 - **171. CreateVolume names ext4 for a volume made from an XFS snapshot,
@@ -4998,6 +5006,55 @@ recorded questions 149 to 167.
     JovianDSS takes no custom property of a volume, so the record needs
     another place, which this document has not found; **keep on the
     appliance** met the same gap.
+
+- **172. Before the node formats a new volume's disk, should it read the
+  whole disk to make sure that it holds nothing but zeros?**
+
+  When the stage finds no file system on a disk, it formats the disk as
+  ext4. Since the rework for questions 168 to 170, the stage diff first
+  reads every byte of the disk and compares it with zero (`verifyBlank`
+  in `pkg/node/blank_linux.go`, run just before `mkfs.ext4`). A byte that
+  is not zero stops the stage with FailedPrecondition, and nothing is
+  formatted. No question decided this check.
+
+  It goes against [question 110](#110-td_plugin_node_format_left_to_mount_library_for_now). There the mount
+  library keeps deciding whether a disk is formatted: it runs `blkid`,
+  which looks for the marks that file systems and partition tables leave
+  at known places on a disk, and formats the disk when it finds none. The
+  node's own decision is left for later work ([Future work: the decision to format a disk](#future-work-the-decision-to-format-a-disk),
+  kub-testing T25), and [risk 23](#risks) records that nothing guards it.
+
+  What the check catches: a disk that holds data but no mark that `blkid`
+  knows, such as data written to the raw disk, or a disk whose read near
+  its end fails ([risk 23](#risks)). Without the check, such a disk is
+  formatted, and its data is lost.
+
+  What it costs: every byte crosses the network. The kubelet gives
+  NodeStageVolume 2 minutes ([question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)), and the logins and the wait for the
+  device take part of them. At 10 Gb/s, about 1.2 GB a second at best, a
+  disk larger than roughly 100 GB cannot be read in time. Each retry
+  starts the read again from the first byte, so a new volume of a few
+  hundred GB never stages. When the end of the call stops `mkfs.ext4`
+  partway (questions [60](#60-td_plugin_node_every_command_stops_with_its_call) and [129](#129-td_plugin_node_commands_started_in_own_process_group_stopped_as_group)), the disk can hold neither zeros nor a file
+  system, and every later stage refuses it until someone clears it by
+  hand. The check also needs `cmp`, which the diff adds to the node's
+  images with the package `diffutils`.
+
+  Until the answer, the item and the diffs keep the check.
+
+  The choices:
+  - **library**: as question 110 decided. The node reads the first 4 KiB
+    of the disk and no more ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5)), `blkid` decides, and
+    risk 23 stays. The diff drops the zero check and `diffutils`. It keeps
+    the refusal of any `mkfs` but `mkfs.ext4` (question 168).
+  - **whole disk**: keep the check as the diff has it. A new volume larger
+    than what the node can read within its call cannot be staged. The
+    limit is named under Risks and in the stage 8 documents.
+  - **ends of the disk**: compare only the first and the last MiB of the
+    disk with zero, where partition tables and the marks of most file
+    systems sit. It takes a moment at any size. Data elsewhere on a disk
+    with no mark is still formatted. This changes question 110 as well:
+    the node takes part in the decision to format.
 
 ### Tactical decisions
 [Tactical_decisions](#tactical-decisions)
@@ -11241,6 +11298,20 @@ answers. kub-testing T29 holds the work.
   which was written again under question 149; questions 162 and 163, which
   record a check and no choice; and Testing step 36, which still runs a
   `csi-sanity` case from stage 3 on.
+- The user (2026-12-14) asked for a review of the commit that recorded
+  questions 168 to 170, and for its findings to be worked in. Question
+  172 is opened: the stage diff reads every byte of a disk before its
+  first `mkfs.ext4`, which no question decided and which question 110
+  leaves to the mount library. The unstage diff checks a mount of device
+  number 0, as btrfs shows, by the disk that its source names, as the
+  stage does: a btrfs volume that a stage mounts under question 168
+  could otherwise never be unstaged. The stage diff answers
+  AlreadyExists to a mount of a disk that no iSCSI session holds, as its
+  item says. Testing step 36 runs its `csi-sanity` test after stage 8,
+  as question 161 says. Under Code segments, sixteen diffs are behind
+  their items, since the stage diff now holds the stage's check of its
+  target (question 132); the sentence on `gofmt` and the version of Go
+  are made to agree; and the notes say "diff" where they said "patch".
 - The user (2026-11-29): the shipped example configurations set
   `idletimeout` to 120 s, [question 58](#58-td_plugin_example_configurations_set_idletimeout_120s). The limit of 128 characters holds for
   a volume, and a clone may have a name of that length
@@ -11726,9 +11797,9 @@ if cp.nodes != nil {
 }
 ```
 
-**The diffs of the items.** Each item of What changes has a diff below, in the order of What changes. The two items without one are the leftovers, whose diffs are under [Dead code](#dead-code), and the documents. A diff shows the code its item describes, so that a reviewer sees the planned work. Each is made against `03fc012` alone and applies there with `git apply`. So it holds its own item and not the items before it: a diff of stage 4 still reads today's names. The diffs of one stage touch the same functions, and are merged in order when they are applied one after another. The line above a diff names what it calls from another item, and what it leaves out. The Go code in the three revised node patches has been formatted with `gofmt`. Two diffs of stage 6 change a unit test that their item breaks, and add a case to it; since [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8) the case they add waits for stage 7, and the implementation follows that. Other diffs break a test that their note names, and the implementing agent changes it in the same commit. The other unit tests are the implementing agent's, in stage 7 ([Testing](#testing), [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)). A merge of the diffs of 2026-11-29 in the order of What changes built for stages 2 to 6, and `go vet` reported nothing new (`review/2026-11-29-adr-0003-readiness-review-2.md`). A merge of the diffs as they stood at 15:18 on 2026-11-30 built with Go 1.26.10 once `ControllerPlugin` had the field `blockSize`, which the size diff's note leaves to its item; `go vet` reported only two older reports in `pkg/node/targetapi.go`, and the tests that failed are ones the notes name (`review/2026-11-30-adr-0003-readiness-review-6.md`). Since then a constant of the size diff and two comments of the stage diff changed. `gofmt` removes an empty line that the merge leaves in `pkg/driver/snapid.go`, and aligns the comments of the size diff's constants. Merged in that order on 2026-11-30, 37 apply, 3 merge cleanly and 15 conflict; `review/2026-11-30-adr-0003-readiness-review-3.md` lists them. Each applied alone to `03fc012` on 2026-12-13, once the delete-volume diff had the line of context that its last hunk lacked, 29 build alone, the node lookup's once `go.sum` is supplied, and the other 12 fail only on names that another diff supplies, as their notes say. Every unit test that fails is one a note names, and no diff adds a `go vet` report (`review/2026-12-13-adr-0003-readiness-review-14.md`). Seventeen diffs are behind their items in one place or more, and their notes say where; there the implementation follows the item. The code of questions 118 and 122 is in the segments, not in the diffs, and that of question 129 only in its item: the process groups and the node's runner. So is the stage's check of its target, of question 132 (`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, A2). On 2026-12-14 the diffs of the stage, the read-only stage and the unstage were written again for questions 124, 131, 132, 136, 147, 153 to 157, 164, 165 and 167, and the capabilities diff took the change of question 152. Each of the four applies alone to `03fc012`. Each built with Go 1.26.12 once the names it calls from another diff were stubbed in, and `go vet` reported nothing that `03fc012` does not report already. Unit tests outside the diffs passed for the order of stacked mounts, the owner of a mount, the records and sessions that a failed stage removes and keeps, and the reading of `ro` and `rw`. Later that day the diffs of the stage, the read-only stage, the unstage, the node's checks and the capabilities were changed for questions 168 to 170, and the logout of a target moved from the unstage diff to the stage diff. Each of the five applies alone to `03fc012`. Merged with the other diffs of the node, with the stage's side taken where two diffs change the same lines, `pkg/node` and `pkg/common` built with Go 1.26.12, and `go vet` reported the two older reports of `pkg/node/targetapi.go` alone. Unit tests outside the diffs ran the stage against disk images, with scripts in place of `iscsiadm`, `mount`, `fsck` and `blockdev`, and passed: an XFS disk is refused when ext4 is named and mounted as XFS when no type is, a failed mount formats nothing, a blank disk is formatted as ext4 once, a disk with a partition table is refused, the formatter refuses `mkfs.xfs`, and a failed stage leaves no session and no record of its target, those of an earlier attempt included, and leaves those of another target.
+**The diffs of the items.** Each item of What changes has a diff below, in the order of What changes. The two items without one are the leftovers, whose diffs are under [Dead code](#dead-code), and the documents. A diff shows the code its item describes, so that a reviewer sees the planned work. Each is made against `03fc012` alone and applies there with `git apply`. So it holds its own item and not the items before it: a diff of stage 4 still reads today's names. The diffs of one stage touch the same functions, and are merged in order when they are applied one after another. The line above a diff names what it calls from another item, and what it leaves out. No diff has been formatted with `gofmt` but those of the stage, the read-only stage and the unstage. Two diffs of stage 6 change a unit test that their item breaks, and add a case to it; since [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8) the case they add waits for stage 7, and the implementation follows that. Other diffs break a test that their note names, and the implementing agent changes it in the same commit. The other unit tests are the implementing agent's, in stage 7 ([Testing](#testing), [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)). A merge of the diffs of 2026-11-29 in the order of What changes built for stages 2 to 6, and `go vet` reported nothing new (`review/2026-11-29-adr-0003-readiness-review-2.md`). A merge of the diffs as they stood at 15:18 on 2026-11-30 built with Go 1.26.10 once `ControllerPlugin` had the field `blockSize`, which the size diff's note leaves to its item; `go vet` reported only two older reports in `pkg/node/targetapi.go`, and the tests that failed are ones the notes name (`review/2026-11-30-adr-0003-readiness-review-6.md`). Since then a constant of the size diff and two comments of the stage diff changed. `gofmt` removes an empty line that the merge leaves in `pkg/driver/snapid.go`, and aligns the comments of the size diff's constants. Merged in that order on 2026-11-30, 37 apply, 3 merge cleanly and 15 conflict; `review/2026-11-30-adr-0003-readiness-review-3.md` lists them. Each applied alone to `03fc012` on 2026-12-13, once the delete-volume diff had the line of context that its last hunk lacked, 29 build alone, the node lookup's once `go.sum` is supplied, and the other 12 fail only on names that another diff supplies, as their notes say. Every unit test that fails is one a note names, and no diff adds a `go vet` report (`review/2026-12-13-adr-0003-readiness-review-14.md`). Sixteen diffs are behind their items in one place or more, and their notes say where; there the implementation follows the item. The code of questions 118 and 122 is in the segments, not in the diffs, and that of question 129 only in its item: the process groups and the node's runner. The stage's check of its target, of question 132, which the addendum of the fourteenth review found missing (`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, A2), is in the stage diff since its rework for questions 168 to 170. On 2026-12-14 the diffs of the stage, the read-only stage and the unstage were written again for questions 124, 131, 132, 136, 147, 153 to 157, 164, 165 and 167, and the capabilities diff took the change of question 152. Each of the four applies alone to `03fc012`. Each built with Go 1.26.12 once the names it calls from another diff were stubbed in, and `go vet` reported nothing that `03fc012` does not report already. Unit tests outside the diffs passed for the order of stacked mounts, the owner of a mount, the records and sessions that a failed stage removes and keeps, and the reading of `ro` and `rw`. Later that day the diffs of the stage, the read-only stage, the unstage, the node's checks and the capabilities were changed for questions 168 to 170, and the logout of a target moved from the unstage diff to the stage diff. Each of the five applies alone to `03fc012`. Merged with the other diffs of the node, with the stage's side taken where two diffs change the same lines, `pkg/node` and `pkg/common` built with Go 1.26.12, and `go vet` reported the two older reports of `pkg/node/targetapi.go` alone. Unit tests outside the diffs ran the stage against disk images, with scripts in place of `iscsiadm`, `mount`, `fsck` and `blockdev`, and passed: an XFS disk is refused when ext4 is named and mounted as XFS when no type is, a failed mount formats nothing, a blank disk is formatted as ext4 once, a disk with a partition table is refused, the formatter refuses `mkfs.xfs`, and a failed stage leaves no session and no record of its target, those of an earlier attempt included, and leaves those of another target.
 
-The revised stage, read-only stage and unstage patches also apply in that order. They build after each step with Go 1.26.0 and the earlier command, exit-status and capability helpers. Isolated node tests exercise first-format refusal, device selection, mounted grow retries, session rollback and escaped mount paths. The cluster run of csi-sanity follows stage 8.
+The diffs of the stage, the read-only stage and the unstage also apply one after another in that order, and build after each step with Go 1.26.12 and the helpers of the commands, exit-status and capabilities diffs. The unit tests outside the diffs covered as well the refusal of a first format, the choice of a device, grow retries on a mount, the cleanup of sessions and escaped mount paths. `csi-sanity` runs on the lab after stage 8 ([question 161](#161-td_lab_csi_sanity_starts_after_stage_8)). After a review of that rework, the stage diff answers AlreadyExists to a mount of a disk that no iSCSI session holds, and the unstage diff checks a mount of device number 0, as btrfs shows, by the disk that its source names. Both apply alone to `03fc012`, the three apply and build in order as above, and `go vet` reports nothing new. Unit tests outside the diffs passed for a btrfs mount that the unstage removes, a mount whose source names no disk and a local disk on top, which it leaves, and the owner of a disk of no session.
 
 **[impl_plugin_driver_delete_snapshot_checks_error_before_its_code](#impl_plugin_driver_delete_snapshot_checks_error_before_its_code)**, stage 1.
 
@@ -14881,7 +14952,7 @@ new file mode 100644
  		return nil
 ```
 
-**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. The stage uses the command runner, mounter and login exit-status helper from the preceding items. It calls `jcom.SupportedFsType` of the capabilities diff. It introduces the target-name and mount-ownership helpers, `waitContext`, `iscsiErrNoObjsFound` and `stageReadOnly` at their first use, and the logout of a target, `ISCSiLogoutVolume` with `iscsiadmList`, which the unstage calls too ([question 170](#170-td_plugin_node_failed_stage_cleans_up_what_earlier_attempts_left)). Node startup validates the prefix with the controller’s rule.
+**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. The stage uses the command runner, mounter and login exit-status helper from the preceding items. It calls `jcom.SupportedFsType` of the capabilities diff. It introduces the target-name and mount-ownership helpers, `waitContext`, `iscsiErrNoObjsFound` and `stageReadOnly` at their first use, and the logout of a target, `ISCSiLogoutVolume` with `iscsiadmList`, which the unstage calls too ([question 170](#170-td_plugin_node_failed_stage_cleans_up_what_earlier_attempts_left)). Node startup validates the prefix with the controller's rule. A mount at the staging path of a disk that no iSCSI session holds answers AlreadyExists, as a mount of another volume's disk does. Its read of every byte of a blank disk before `mkfs.ext4` is open ([Open questions](#open-questions), question 172).
 
 The stage validates the requested and cached filesystem types and the expected IQN before inspecting the staging path. For a live mount it checks the actual owner, filesystem and mount mode, then retries any outstanding grow on the mounted device. With a type named, the filesystem of a live mount and of the disk has to be ext4. With none named, the stage mounts the type that its probe reports, grows ext4 alone, and its formatter refuses every `mkfs` but `mkfs.ext4` ([question 168](#168-td_plugin_node_stage_mounts_existing_filesystem_when_no_type_is_named)). A failed grow leaves that mount and its sessions available for the next call. The same mount-table reader decodes kernel path escapes for stage and unstage.
 
@@ -15455,7 +15526,7 @@ Each device poll checks the successful portals in order. It resolves the link on
 +		}
 +		owner, why := ownerOf(top, iqn, lun)
 +		switch owner {
-+		case ownerOther:
++		case ownerOther, ownerNoSession:
 +			return status.Errorf(codes.AlreadyExists, "Staging path %s belongs to another device: %s", path, why)
 +		case ownerUnknown:
 +			return status.Errorf(codes.Internal, "Cannot verify staging path %s: %s", path, why)
@@ -15821,7 +15892,7 @@ Each device poll checks the successful portals in order. It resolves the link on
  	// TODO: rework getting node ID
 --- /dev/null
 +++ b/pkg/node/stage_device.go
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,284 @@
 +/*
 +Copyright (c) 2026 Open-E, Inc.
 +All Rights Reserved.
@@ -15870,10 +15941,11 @@ Each device poll checks the successful portals in order. It resolves the link on
 +type mountOwner int
 +
 +const (
-+	ownerUnknown mountOwner = iota // the node cannot tell
-+	ownerVolume                    // LUN 0 of the volume's target
-+	ownerOther                     // another target, or another LUN
-+	ownerStale                     // the device is gone from the host's sysfs
++	ownerUnknown   mountOwner = iota // the node cannot tell
++	ownerVolume                      // LUN 0 of the volume's target
++	ownerOther                       // another target, or another LUN
++	ownerStale                       // the device is gone from the host's sysfs
++	ownerNoSession                   // a disk that no iSCSI session holds
 +)
 +
 +// stagingLayers lists the mounts at path, from the node's mountinfo, the
@@ -15927,9 +15999,12 @@ Each device poll checks the successful portals in order. It resolves the link on
 +// session<N> whose targetname is target, and the last field of its SCSI
 +// address, H:C:T:L, equals the requested LUN. A device whose entry is gone, while the
 +// directory of the entries reads, is the volume's own stale mount at its own
-+// path (question 156). A device of major 0, an entry that does not resolve
-+// and a device of no session are mounts whose owner the node cannot tell. It
-+// answers, beside the owner, what an error's message can name.
++// path (question 156). A device whose entry is there, and has no SCSI device
++// or one under no session, is a disk that no iSCSI session holds: the stage
++// takes it for another device, and the unstage stops at it, as at a mount
++// whose owner it cannot tell. A device of major 0 and an entry that does not
++// read are mounts whose owner the node cannot tell. It answers, beside the
++// owner, what an error's message can name.
 +func ownerOf(mi mount.MountInfo, target, expectedLUN string) (mountOwner, string) {
 +	if mi.Major == 0 {
 +		return ownerUnknown, fmt.Sprintf("device %d:%d is no disk", mi.Major, mi.Minor)
@@ -15941,6 +16016,8 @@ Each device poll checks the successful portals in order. It resolves the link on
 +			if _, dErr := os.ReadDir(hostSysBlock); dErr == nil {
 +				return ownerStale, fmt.Sprintf("device %s is gone", dev)
 +			}
++		} else if lErr == nil && os.IsNotExist(err) {
++			return ownerNoSession, fmt.Sprintf("device %s is no SCSI disk", dev)
 +		}
 +		return ownerUnknown, fmt.Sprintf("device %s: %s", dev, err.Error())
 +	}
@@ -15953,7 +16030,7 @@ Each device poll checks the successful portals in order. It resolves the link on
 +		}
 +	}
 +	if session == "" {
-+		return ownerUnknown, fmt.Sprintf("device %s belongs to no iSCSI session", dev)
++		return ownerNoSession, fmt.Sprintf("device %s belongs to no iSCSI session", dev)
 +	}
 +	name, err := os.ReadFile(filepath.Join(hostSysSession, session, "targetname"))
 +	if err != nil {
@@ -16102,7 +16179,7 @@ Each device poll checks the successful portals in order. It resolves the link on
 +}
 ```
 
-**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. This patch follows the stage patch. It uses its effective read-only check and guarded, context-bound formatter. A reader-only capability or a final `ro` option requests a read-only mount. A verified blank disk receives one ext4 format before that mount. An existing filesystem mounts read-only without repair, with the type it holds: ext4, or another when no type is named ([question 168](#168-td_plugin_node_stage_mounts_existing_filesystem_when_no_type_is_named)). The normalized options reach the mount library as sensitive options, including the final standalone `ro`. See [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount).
+**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. This diff follows the stage diff. It uses its effective read-only check and guarded, context-bound formatter. A reader-only capability or a final `ro` option requests a read-only mount. A verified blank disk receives one ext4 format before that mount. An existing filesystem mounts read-only without repair, with the type it holds: ext4, or another when no type is named ([question 168](#168-td_plugin_node_stage_mounts_existing_filesystem_when_no_type_is_named)). The normalized options reach the mount library as sensitive options, including the final standalone `ro`. See [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount).
 
 ```diff
 --- a/pkg/node/host.go
@@ -16165,7 +16242,7 @@ Each device poll checks the successful portals in order. It resolves the link on
  func MountNFSVolume(ctx context.Context, volumeCapability csi.VolumeCapability, addr string, nfsPath string, destination string) error {
 ```
 
-**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. This patch follows the stage patch, which introduces the node's IQN prefix, shared target name, mount-table reader, device ownership check, exit status 21, wait context and the logout of a target, `ISCSiLogoutVolume` ([question 170](#170-td_plugin_node_failed_stage_cleans_up_what_earlier_attempts_left)). The new `--unmountattempts` flag bounds refused unmounts. The iSCSI unstage reads the decoded mount stack again after each unmount and before forcing one. On an ownership conflict it preserves the sessions and reports the covering mount. When all mounts of the volume are gone it logs out the target's sessions and deletes its records. Exhausted retries on a verified mount retain the logout-and-report behavior decided in [Q124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out). The NFS branch continues to use `UmountVolume`. The stage patch checks the node prefix at startup. The cleanup of obsolete entry points belongs to the unstage item.
+**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. This diff follows the stage diff, which introduces the node's IQN prefix, shared target name, mount-table reader, device ownership check, exit status 21, wait context and the logout of a target, `ISCSiLogoutVolume` ([question 170](#170-td_plugin_node_failed_stage_cleans_up_what_earlier_attempts_left)). The new `--unmountattempts` flag bounds refused unmounts. The iSCSI unstage reads the decoded mount stack again after each unmount and before forcing one. On an ownership conflict it preserves the sessions and reports the covering mount. When all mounts of the volume are gone it logs out the target's sessions and deletes its records. Exhausted retries on a verified mount retain the logout-and-report behavior decided in [Q124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out). The NFS branch continues to use `UmountVolume`. The stage diff checks the node prefix at startup. The cleanup of obsolete entry points belongs to the unstage item. A mount whose device number is 0, as btrfs shows, is checked by the disk that its source names, as the stage checks it ([question 168](#168-td_plugin_node_stage_mounts_existing_filesystem_when_no_type_is_named)); before, its unstage answered Internal on every retry. A disk that no iSCSI session holds stops the unstage, as a mount whose owner cannot be told does.
 
 ```diff
 --- a/app/joviandssplugin/main.go
@@ -16188,7 +16265,7 @@ Each device poll checks the successful portals in order. It resolves the link on
  // Log level
 --- /dev/null
 +++ b/pkg/node/holders.go
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,263 @@
 +/*
 +Copyright (c) 2026 Open-E, Inc.
 +All Rights Reserved.
@@ -16219,8 +16296,10 @@ Each device poll checks the successful portals in order. It resolves the link on
 +	"time"
 +
 +	log "github.com/sirupsen/logrus"
++	"golang.org/x/sys/unix"
 +	"google.golang.org/grpc/codes"
 +	"google.golang.org/grpc/status"
++	mount "k8s.io/mount-utils"
 +
 +	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 +)
@@ -16283,7 +16362,7 @@ Each device poll checks the successful portals in order. It resolves the link on
 +		}
 +		others := 0
 +		for _, mi := range layers {
-+			if o, _ := ownerOf(mi, target, "0"); o == ownerOther {
++			if o, _ := ownerOf(mountDevice(mi), target, "0"); o == ownerOther {
 +				others++
 +			}
 +		}
@@ -16292,11 +16371,11 @@ Each device poll checks the successful portals in order. It resolves the link on
 +		}
 +
 +		top := layers[0]
-+		switch o, why := ownerOf(top, target, "0"); o {
++		switch o, why := ownerOf(mountDevice(top), target, "0"); o {
 +		case ownerOther:
 +			return "", status.Errorf(codes.Internal,
 +				"Staging path %s: the mount on top, of %s, is another volume's (%s); nothing is unmounted", path, top.Source, why)
-+		case ownerUnknown:
++		case ownerUnknown, ownerNoSession:
 +			return "", status.Errorf(codes.Internal,
 +				"Staging path %s: the owner of the mount on top, of %s, cannot be told (%s); nothing is unmounted", path, top.Source, why)
 +		}
@@ -16342,7 +16421,7 @@ Each device poll checks the successful portals in order. It resolves the link on
 +	if len(layers) == 0 {
 +		return nil
 +	}
-+	if o, why := ownerOf(layers[0], target, "0"); o != ownerVolume && o != ownerStale {
++	if o, why := ownerOf(mountDevice(layers[0]), target, "0"); o != ownerVolume && o != ownerStale {
 +		// the next look at the stack answers the error
 +		return fmt.Errorf("umount %s did not end within a second, and the mount on top changed: %s", path, why)
 +	}
@@ -16351,6 +16430,37 @@ Each device poll checks the successful portals in order. It resolves the link on
 +		return fmt.Errorf("umount -f %s: %w: %s", path, err, strings.TrimSpace(string(out)))
 +	}
 +	return nil
++}
++
++// mountDevice gives the owner checks the disk of a mount. A file system such
++// as btrfs shows the device number 0 in mountinfo, which names no disk, and
++// a stage that names no type mounts it (question 168). Its source names the
++// disk then, as the stage reads it: a path under /dev, which the node sees
++// under /host/dev, of a block device. A mount whose source names none keeps
++// its number 0, and its owner cannot be told.
++func mountDevice(mi mount.MountInfo) mount.MountInfo {
++	if mi.Major != 0 {
++		return mi
++	}
++	source := filepath.Clean(mountPathEscapes.Replace(mi.Source))
++	if tail, ok := strings.CutPrefix(source, "/dev/"); ok {
++		source = filepath.Join(hostDev, tail)
++	}
++	if !strings.HasPrefix(source, hostDev+"/") {
++		return mi
++	}
++	fd, err := unix.Open(source, unix.O_PATH|unix.O_CLOEXEC, 0)
++	if err != nil {
++		return mi
++	}
++	file := os.NewFile(uintptr(fd), source)
++	defer file.Close()
++	id, err := stageBlockID(file)
++	if err != nil {
++		return mi
++	}
++	mi.Major, mi.Minor = id.Major, id.Minor
++	return mi
 +}
 +
 +// mountHolders names the processes of the host that hold the file system of
