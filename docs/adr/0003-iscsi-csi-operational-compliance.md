@@ -5679,10 +5679,6 @@ Should the first stage also remove the directory that a failed node publish leav
 **Decision**
 Stage 1 also fixes [bug_plugin_node_publish_failure_leaves_target_path](#bug_plugin_node_publish_failure_leaves_target_path). A node publish that fails leaves no directory behind. The node preset of csi-sanity then runs from stage 1 on.
 
-[Q161](#161-td_lab_csi_sanity_starts_after_stage_8) supersedes the
-timing of the node preset. Stage 1 fixes the directory cleanup. The lab
-runs the preset after stage 8.
-
 **Original decision**
 > 36 please remove dir that laft after failure
 
@@ -7477,8 +7473,6 @@ the user, on 2026-11-30: the first choice. Question 98 keeps its first answer, a
 
 #### 106 `td_plugin_node_xfs_mounted_with_nouuid`
 
-[Q164](#164-td_plugin_iscsi_ext4_only) defers XFS support and the `nouuid` option to a following ADR.
-
 **Question**
 Should the node mount XFS file systems with `nouuid`? XFS refuses to mount a file system whose UUID a mounted one already holds ("Filesystem has duplicate UUID"). A volume made from a volume or from a snapshot is a copy of its source, its UUID included, so it cannot be staged on a node where its source is staged ([question 66](#66-td_plugin_ctrl_clone_grown_to_requested_size_and_no_capacity_of_zero), [question 81](#81-td_plugin_node_stage_grows_file_system_to_device)). After [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device) unmounts a stale XFS mount, a pod that still holds the old mount keeps the old file system alive, so the fresh mount of the same volume fails until that pod is gone. Other CSI drivers mount XFS with `nouuid`. ext4 does not check the UUID.
 
@@ -8052,8 +8046,6 @@ questions [13](#13-td_plugin_shared_code_changes_both_builds), [73](#73-td_plugi
 Code: `pkg/node/nodeplugin.go:153-161` (`NodeUnstageVolume`); `pkg/node/host.go:104-116` (`FormatMountVolume`), `:217-220` (`UmountVolume`); `app/joviandssplugin/main.go:97-109` (the flags); `deploy/joviandss/iscsi/joviandss-csi-node.yaml:112` (the mount of the host's `/`)
 
 #### 125 `td_plugin_iscsi_build_supports_only_ext3_ext4_and_xfs`
-
-[Q164](#164-td_plugin_iscsi_ext4_only) narrows the supported list to ext4. Other iSCSI filesystems are deferred under T28.
 
 **Question**
 What should the plugin do with a volume larger than its source whose file system the stage does not grow? The stage grows ext3, ext4 and xfs, and for another type logs at Info and goes on ([impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)). The node's image formats ext2, vfat and exfat as well (`deploy/container/centos.Dockerfile:6`), and the mount library grows none of the three (k8s.io/mount-utils v0.30.0, `resizefs_linux.go:60-68`). It grows btrfs, but the image holds no btrfs-progs (`:7-8`). The controller refuses a volume larger than its source only for SINGLE_NODE_READER_ONLY ([question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range)). So a volume made from a source with a type such as ext2, asked to be larger, is grown on the appliance and shown to its pod at the size of its source, where the record declares that departure only for a mount whose flags hold `ro` ([question 104](#104-td_plugin_node_read_only_mount_not_grown)). The stage also decides by the type that the capability names, while the library's `NeedResize` reads the format of the disk: an ext2 disk staged with the type ext4, or with none, answers Internal after its mount, and on every retry (`review/2026-12-10-adr-0003-readiness-review-12.md`, finding 8).
@@ -8902,8 +8894,6 @@ questions [115](#115-td_plugin_ctrl_list_snapshots_lists_every_snapshot_of_the_p
 Code: `pkg/driver/iscsi_driver.go:373`, `:399`, `pkg/driver/nfs_driver.go:453`, `:480` (the filters of the lists); `pkg/controller/controllerplugin.go:825-848` (ListSnapshots with a snapshot ID); `pkg/rest/error_catalogue.go:695`
 
 #### 141 `td_plugin_node_stage_mounts_disk_with_file_system_it_holds`
-
-[Q164](#164-td_plugin_iscsi_ext4_only) supersedes the choice among on-disk filesystems. Only existing ext4 may be staged.
 
 **Question**
 A disk that holds one supported file system, staged with a capability that names another type or none, never mounts. Should the stage mount the disk's own type, or refuse the difference?
@@ -10851,6 +10841,14 @@ answers. kub-testing T29 holds the work.
   A snapshot whose name has more than 128 bytes stays out of reach of CSI,
   and the rename of question 142 holds for a volume alone. The Decision,
   stage 8, Testing step 34, What "compliant" means and the Appendix say so.
+- The user (2026-12-14) asked that the answers of questions 149 to 167
+  be shown in code, and that the older text follow them. The diffs of the
+  stage, the read-only stage and the unstage are written again, and the
+  capabilities diff takes the change of question 152; their notes and
+  [Code segments](#code-segments) say what each holds and how it was checked. Notes that
+  had been added to decided questions 36, 106, 125 and 141 are taken out
+  again, since a decided question is not changed: questions 161 and 164
+  say what they change.
 - The user (2026-12-14) did not understand open question 160. It is
   rewritten in plain words, with the two rules in numbered steps and the
   cost of each choice. Its choices are the same.
@@ -11385,7 +11383,7 @@ if cp.nodes != nil {
 }
 ```
 
-**The diffs of the items.** Each item of What changes has a diff below, in the order of What changes. The two items without one are the leftovers, whose diffs are under [Dead code](#dead-code), and the documents. A diff shows the code its item describes, so that a reviewer sees the planned work. Each is made against `03fc012` alone and applies there with `git apply`. So it holds its own item and not the items before it: a diff of stage 4 still reads today's names. The diffs of one stage touch the same functions, and are merged in order when they are applied one after another. The line above a diff names what it calls from another item, and what it leaves out. No diff has been formatted with `gofmt`. Two diffs of stage 6 change a unit test that their item breaks, and add a case to it; since [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8) the case they add waits for stage 7, and the implementation follows that. Other diffs break a test that their note names, and the implementing agent changes it in the same commit. The other unit tests are the implementing agent's, in stage 7 ([Testing](#testing), [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)). A merge of the diffs of 2026-11-29 in the order of What changes built for stages 2 to 6, and `go vet` reported nothing new (`review/2026-11-29-adr-0003-readiness-review-2.md`). A merge of the diffs as they stood at 15:18 on 2026-11-30 built with Go 1.26.10 once `ControllerPlugin` had the field `blockSize`, which the size diff's note leaves to its item; `go vet` reported only two older reports in `pkg/node/targetapi.go`, and the tests that failed are ones the notes name (`review/2026-11-30-adr-0003-readiness-review-6.md`). Since then a constant of the size diff and two comments of the stage diff changed. `gofmt` removes an empty line that the merge leaves in `pkg/driver/snapid.go`, and aligns the comments of the size diff's constants. Merged in that order on 2026-11-30, 37 apply, 3 merge cleanly and 15 conflict; `review/2026-11-30-adr-0003-readiness-review-3.md` lists them. Each applied alone to `03fc012` on 2026-12-13, once the delete-volume diff had the line of context that its last hunk lacked, 29 build alone, the node lookup's once `go.sum` is supplied, and the other 12 fail only on names that another diff supplies, as their notes say. Every unit test that fails is one a note names, and no diff adds a `go vet` report (`review/2026-12-13-adr-0003-readiness-review-14.md`). Eighteen diffs are behind their items in one place or more, and their notes say where; there the implementation follows the item. The code of questions 118 and 122 is in the segments, not in the diffs, and that of questions 124, 129, 131 and 132 only in their items: the unmount attempts and the lookup of the processes that hold a mount, the process groups and the node's runner, the node's own `mkfs`, and `--iqnprefix` with `TargetName` and the stage's check of its target. No diff adds the two flags to `app/joviandssplugin/main.go`. That code is first compiled when it is implemented (`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, A2).
+**The diffs of the items.** Each item of What changes has a diff below, in the order of What changes. The two items without one are the leftovers, whose diffs are under [Dead code](#dead-code), and the documents. A diff shows the code its item describes, so that a reviewer sees the planned work. Each is made against `03fc012` alone and applies there with `git apply`. So it holds its own item and not the items before it: a diff of stage 4 still reads today's names. The diffs of one stage touch the same functions, and are merged in order when they are applied one after another. The line above a diff names what it calls from another item, and what it leaves out. No diff has been formatted with `gofmt`. Two diffs of stage 6 change a unit test that their item breaks, and add a case to it; since [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8) the case they add waits for stage 7, and the implementation follows that. Other diffs break a test that their note names, and the implementing agent changes it in the same commit. The other unit tests are the implementing agent's, in stage 7 ([Testing](#testing), [question 128](#128-td_plugin_unit_tests_of_every_item_written_in_stage_7_documents_stage_8)). A merge of the diffs of 2026-11-29 in the order of What changes built for stages 2 to 6, and `go vet` reported nothing new (`review/2026-11-29-adr-0003-readiness-review-2.md`). A merge of the diffs as they stood at 15:18 on 2026-11-30 built with Go 1.26.10 once `ControllerPlugin` had the field `blockSize`, which the size diff's note leaves to its item; `go vet` reported only two older reports in `pkg/node/targetapi.go`, and the tests that failed are ones the notes name (`review/2026-11-30-adr-0003-readiness-review-6.md`). Since then a constant of the size diff and two comments of the stage diff changed. `gofmt` removes an empty line that the merge leaves in `pkg/driver/snapid.go`, and aligns the comments of the size diff's constants. Merged in that order on 2026-11-30, 37 apply, 3 merge cleanly and 15 conflict; `review/2026-11-30-adr-0003-readiness-review-3.md` lists them. Each applied alone to `03fc012` on 2026-12-13, once the delete-volume diff had the line of context that its last hunk lacked, 29 build alone, the node lookup's once `go.sum` is supplied, and the other 12 fail only on names that another diff supplies, as their notes say. Every unit test that fails is one a note names, and no diff adds a `go vet` report (`review/2026-12-13-adr-0003-readiness-review-14.md`). Seventeen diffs are behind their items in one place or more, and their notes say where; there the implementation follows the item. The code of questions 118 and 122 is in the segments, not in the diffs, and that of question 129 only in its item: the process groups and the node's runner. So is the stage's check of its target, of question 132 (`review/2026-12-13-adr-0003-readiness-review-14-addendum.md`, A2). On 2026-12-14 the diffs of the stage, the read-only stage and the unstage were written again for questions 124, 131, 132, 136, 147, 153 to 157, 164, 165 and 167, and the capabilities diff took the change of question 152. Each of the four applies alone to `03fc012`. Each built with Go 1.26.12 once the names it calls from another diff were stubbed in, and `go vet` reported nothing that `03fc012` does not report already. Unit tests outside the diffs passed for the order of stacked mounts, the owner of a mount, the records and sessions that a failed stage removes and keeps, and the reading of `ro` and `rw`.
 
 **[impl_plugin_driver_delete_snapshot_checks_error_before_its_code](#impl_plugin_driver_delete_snapshot_checks_error_before_its_code)**, stage 1.
 
@@ -13009,7 +13007,7 @@ new file mode 100644
 +}
 ```
 
-**[impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build)**, stage 4. It also takes out the check of the volume context (`pkg/controller/controllerplugin.go:1024-1027`), which tested the capabilities a second time. It removes the field `vCap` and the variable `supported`, which the lists of the builds replace. A capability without an access mode keeps its access type. GetCapacity answers 0 to a capability the build does not support. It breaks `TestCreateVolumeWhenTheVolumeCannotBeRead` (`pkg/controller/volumes_test.go:97`), whose capability has no access mode. The lists of the builds and `UnsupportedCapability` go into the new file `pkg/common/accessmodes.go`, and ControllerPublishVolume checks its capability with it ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). `UnsupportedCapability` judges a capability without an access type by its mode alone: the item answers InvalidArgument to it outside ValidateVolumeCapabilities, and the implementation follows the item. In CreateVolume the diff refuses each capability whose file system type the build does not support, and answers the request's parameters as the volume context. Every iSCSI mount capability must specify ext4 or omit the type. The node independently verifies ext4 on disk under [Q164](#164-td_plugin_iscsi_ext4_only). The diff leaves ControllerExpandVolume, ControllerModifyVolume and ControllerGetVolume with their empty Unimplemented (`pkg/controller/controllerplugin.go:1042`, `:1047`, `:1052`); the item gives each a message ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)), and the implementation follows the item.
+**[impl_plugin_ctrl_capabilities_checked_per_build](#impl_plugin_ctrl_capabilities_checked_per_build)**, stage 4. It also takes out the check of the volume context (`pkg/controller/controllerplugin.go:1024-1027`), which tested the capabilities a second time. It removes the field `vCap` and the variable `supported`, which the lists of the builds replace. A capability without an access mode keeps its access type. GetCapacity answers 0 to a capability the build does not support. It breaks `TestCreateVolumeWhenTheVolumeCannotBeRead` (`pkg/controller/volumes_test.go:97`), whose capability has no access mode. The lists of the builds and `UnsupportedCapability` go into the new file `pkg/common/accessmodes.go`, and ControllerPublishVolume checks its capability with it ([question 84](#84-td_plugin_publish_and_node_calls_check_the_access_mode)). It gives `GetVolumeCapability` a mount access type with no file system type, so that the command-line tool's `createVolume` passes the check of the access type and makes an ext4 volume ([question 152](#152-td_plugin_cli_create_volume_requests_mount_access)). `UnsupportedCapability` judges a capability without an access type by its mode alone: the item answers InvalidArgument to it outside ValidateVolumeCapabilities, and the implementation follows the item. In CreateVolume the diff refuses each capability whose file system type the build does not support, and answers the request's parameters as the volume context. Every iSCSI mount capability must specify ext4 or omit the type. The node independently verifies ext4 on disk under [Q164](#164-td_plugin_iscsi_ext4_only). The diff leaves ControllerExpandVolume, ControllerModifyVolume and ControllerGetVolume with their empty Unimplemented (`pkg/controller/controllerplugin.go:1042`, `:1047`, `:1052`); the item gives each a message ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)), and the implementation follows the item.
 
 ```diff
 new file mode 100644
@@ -13237,6 +13235,22 @@ new file mode 100644
 +
  	pool, rErr := cp.d.GetPool(ctx, cp.pool)
  	if rErr != nil {
+@@ -1092,5 +1107,8 @@ func (cp *ControllerPlugin) capSupported(c csi.ControllerServiceCapability_RPC_T
+ }
+ 
+-// GetVolumeCapability volume related capabilities
++// GetVolumeCapability builds the capabilities that the command-line tool's
++// createVolume sends: a mount capability for each access mode, with no file
++// system type, so that CreateVolume finds the access type it requires and the
++// iSCSI build formats the volume as ext4 (question 152).
+ func GetVolumeCapability(vcam []csi.VolumeCapability_AccessMode_Mode) []*csi.VolumeCapability {
+ 	var out []*csi.VolumeCapability
+@@ -1098,4 +1116,5 @@ func GetVolumeCapability(vcam []csi.VolumeCapability_AccessMode_Mode) []*csi.Vol
+ 
+ 		vc := csi.VolumeCapability{
++			AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+ 			AccessMode: &csi.VolumeCapability_AccessMode{Mode: c},
+ 		}
 ```
 
 **[impl_plugin_ctrl_create_volume_answers_source_and_size](#impl_plugin_ctrl_create_volume_answers_source_and_size)**, stage 4. The names `volumeSize`, `defaultVolumeSize`, `sourceFits`, `SetVolumeSize` and `SetNASVolumeQuota` are proposals. Three refusals of a NAS quota have no kind in the catalogue yet, and read as FailureUnknown. The tests of the catalogue (`pkg/rest/errors_test.go:213-216`) need a recorded reply for each new call. The size of a snapshot source is read once the search of stage 3 has given the descriptor its volume. `VolumeComply` keeps its order here: the item compares the source before the size, and grows a volume of the right source that is too small ([question 99](#99-td_plugin_ctrl_repeated_create_grows_volume_left_at_source_size)), and the implementation follows the item. The diff calls `volumeSize` for every request, before `VolumeComply`, so it refuses a range that holds no whole configured block for a source too, and it grows a source to that size. The item compares an existing volume first, calls `volumeSize` only for a volume made without a source, keeps for a source the refusals above the limit and above `maxVolumeSize`, which also keeps the rounding from overflowing, decides a source's OutOfRange where `sourceFits` runs, before the clone, and rounds a source's grow to the source's own block size, and the implementation follows the item ([question 105](#105-td_plugin_volume_size_rounded_to_configured_block_size)). Left out for length: the field `blockSize` of `ControllerPlugin`, the key `blocksize` of `ISCSIEndpointCfg` with its default and its check at setup, and the `Blocksize` of the iSCSI driver's create, the argument of the block size to `NewJovianDSSCSIISCSiDriver`, the NFS build's 64 KiB, the commented key in the example configurations, the rounding of a source's grow, and of a repeated create's, to the source's own block size and only when it grows, the comparison of an existing volume before the refusal of a range, the optional read of a volume's block size into `GeneralVolume` with its fallback of 1 MiB, and the read of the key before the driver is made, which the item gives ([question 105](#105-td_plugin_volume_size_rounded_to_configured_block_size)). `maxVolumeSize`, `sizeFixedAtCreate` and `BlockSize` are proposals too. `sourceFits` also refuses, in the iSCSI build, a volume larger than its source that would be staged read-only, and its comment and that of `sizeFixedAtCreate` give the reason in full ([question 88](#88-td_plugin_ctrl_reader_only_volume_larger_than_source_answers_out_of_range)). The diff keeps `VolumeComply`'s comparison of a volume source by the volume of the origin alone. The item asks that the origin be the new volume's own intermediate snapshot, by `IsIntermediateSnapshotOf`, and the implementation follows the item. The diff keeps the Unimplemented of a content source of neither type (`pkg/controller/controllerplugin.go:381-382`); the item answers InvalidArgument ([question 130](#130-td_plugin_unoffered_calls_named_source_of_neither_type_refused_node_missing_volume_declared)), and the implementation follows the item.
@@ -14511,7 +14525,7 @@ new file mode 100644
  		return nil
 ```
 
-**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. It shows this item's change on the stage of `03fc012`, where the discovery command is still in place. Exit status 15 of the node record counts as success too, though open-iscsi 2.1.10 answers 0 there and writes the record again. After the mount, grow a writable ext4 filesystem to the device size under [Q81](#81-td_plugin_node_stage_grows_file_system_to_device). Apply [Q164](#164-td_plugin_iscsi_ext4_only) to existing disks, verified blank disks and existing staging mounts. Step 3.4 covers data of unknown format. The example uses `kexec.New()`; the implementation runs `resize2fs` through the call's runner. Read each `ro` and `rw` option in order, including options inside comma-separated flags. The diff answers an existing mount without the grow, and takes read-only from the access mode alone: the item grows on that path too, and expects read-only for the mount flag `ro` as well, and the implementation follows the item. It compares no device: the device check, the Internal of a corrupted mount of the volume's own device or of one turned read-only by itself, and the unmount of a stale mount are stage 1's item ([question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage), [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), which no diff holds, and the implementation puts them before the comparison of this diff. The diff also looks at the staging path before it reads the publish context; the item reads the context first, as its step 1, and the implementation follows the item. One wait context, from `waitContext`, bounds the wait for the device and the read of its first 4 KiB, which `checkDeviceReads` runs in a goroutine for no longer than `--diskreadtimeout` (`jcom.DiskReadTimeout`, 60 seconds by default) before the format ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). A read that fails answers Internal and logs out; one that does not end in time answers the code of the context, and leaves the session. After a read that fails, and after a type that `checkDiskFileSystem` refuses, the diff runs the logout alone, where the item logs out as a failed mount does, which deletes the node record too (`pkg/node/iscsi_stage.go:113-114`); the implementation follows the item. The check that the device belongs to the volume's session and LUN is the item's: the diff's `waitForDevice` takes the link as soon as it exists, and the implementation follows the item. The check of step 1 on the name of the context's target is not in the diff ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item. The implementation also tracks the sessions and records created by the attempt for failed-mount cleanup ([Q157](#157-td_plugin_node_failed_stage_cleans_up_its_own_sessions_and_records)). The diff makes the record and logs in address by address; the item makes every record first, in which the first login to an address that does not answer gives up after one `login_timeout`, and tries up to seven rounds if every login fails ([Q136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds)). The implementation finishes each round across all prepared portals and mounts once after any login succeeds ([Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal)).
+**[impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts)**, stage 5. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1, `iscsiErrNoObjsFound` of the unstage diff and `stageReadOnly` of the read-only diff. It shows this item's change on the stage of `03fc012`, without the discovery command, as stage 1's diff has it. It finds or makes the node record of every address first, runs no `-o new` on a record that exists, and keeps that record's first-login setting before it sets it to 1. It then logs in, in rounds 1 s apart, at most 7, each round at every address, and keeps every session it gets ([question 136](#136-td_plugin_node_stage_makes_every_record_then_tries_logins_in_7_rounds), [Q165](#165-td_plugin_node_stage_attempts_login_at_every_portal)). `stageAttempt` holds the records it made, the sessions it opened and the settings it changed. Its `undo` logs out of those sessions, deletes those records, puts the settings back, and keeps what the stage found. The stage runs it when no address logs in, and after a read that fails, a refused file system and a failed mount, while no mount is at the staging path and the call goes on ([Q157](#157-td_plugin_node_failed_stage_cleans_up_its_own_sessions_and_records)). A device that does not appear, and a read that does not end in time, leave the sessions, as the item says. The device is the first one there among the addresses that logged in, in their order. With no type in the capability, `checkPublishedFsType` reads `fs_type` of the publish context and refuses a type other than ext4 ([Q167](#167-td_plugin_iscsi_publish_context_carries_filesystem_type)). `checkDiskFileSystem` refuses a disk of another file system, and `compareStagedMount` a mount of one, with FailedPrecondition ([Q164](#164-td_plugin_iscsi_ext4_only)); step 3.4 covers data of unknown format, and the implementation follows the item. After the mount, the diff grows a writable ext4 file system to the size of the device ([question 81](#81-td_plugin_node_stage_grows_file_system_to_device)). It uses `kexec.New()`; the implementation runs `resize2fs` through the call's runner. The diff answers an existing mount without the grow: the item grows on that path too, and the implementation follows the item. It compares no device: the device check, the Internal of a corrupted mount of the volume's own device or of one turned read-only by itself, and the unmount of a stale mount are stage 1's item ([question 100](#100-td_plugin_node_stage_answers_mount_of_its_volume_from_first_stage), [question 103](#103-td_plugin_node_stage_unmounts_stale_mount_without_device)), which no diff holds, and the implementation puts them before the comparison of this diff. The diff also looks at the staging path before it reads the publish context; the item reads the context first, as its step 1, and the implementation follows the item. One wait context, from `waitContext`, bounds the wait for the device and the read of its first 4 KiB, which `checkDeviceReads` runs in a goroutine for no longer than `--diskreadtimeout` (`jcom.DiskReadTimeout`, 60 seconds by default) before the format ([question 108](#108-td_plugin_node_device_checked_before_format_from_stage_5), [question 113](#113-td_plugin_node_disk_read_waits_under_one_wait_context_and_its_own_flag)). The check that the device belongs to the volume's session and LUN is the item's: the diff's `waitForDevice` takes a link as soon as it exists, and the implementation follows the item. The check of step 1 on the name of the context's target is not in the diff ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item.
 
 ```diff
 --- a/app/joviandssplugin/main.go
@@ -14545,17 +14559,13 @@ new file mode 100644
  var LogLevel string
 --- a/pkg/node/host.go
 +++ b/pkg/node/host.go
-@@ -6,7 +6,9 @@ import (
+@@ -6,4 +6,5 @@ import (
  	"encoding/base64"
  	"fmt"
 +	"io"
  	"os"
  	"os/exec"
- 	"path/filepath"
-+	"strings"
- 	"time"
- 
-@@ -87,4 +89,176 @@ func waitForPathToExistInternal(devicePath *string, maxRetries int, deviceTransp
+@@ -87,4 +88,165 @@ func waitForPathToExistInternal(devicePath *string, maxRetries int, deviceTransp
  }
  
 +// waitWithoutDeadline bounds the waits of a stage that carries no deadline:
@@ -14573,19 +14583,23 @@ new file mode 100644
 +	return context.WithTimeout(ctx, waitWithoutDeadline)
 +}
 +
-+// waitForDevice looks for the device once a second, with the check of
-+// waitForPathToExist, until it appears or ctx, the stage's wait context, is
-+// done. It answers the error of ctx when the device has not appeared.
-+func waitForDevice(ctx context.Context, devicePath string) error {
++// waitForDevice looks once a second for the device of each address that
++// logged in, in the order of the addresses, with the check of
++// waitForPathToExist, until one is there or ctx, the stage's wait context, is
++// done. It answers the first that is there, and the error of ctx when none has
++// appeared.
++func waitForDevice(ctx context.Context, devicePaths []string) (string, error) {
 +	tick := time.NewTicker(time.Second)
 +	defer tick.Stop()
 +	for {
-+		if waitForPathToExist(&devicePath, 1, "tcp") {
-+			return nil
++		for _, p := range devicePaths {
++			if waitForPathToExist(&p, 1, "tcp") {
++				return p, nil
++			}
 +		}
 +		select {
 +		case <-ctx.Done():
-+			return status.FromContextError(ctx.Err()).Err()
++			return "", status.FromContextError(ctx.Err()).Err()
 +		case <-tick.C:
 +		}
 +	}
@@ -14654,44 +14668,29 @@ new file mode 100644
 +}
 +
 +// compareStagedMount compares the mount at a staging path with a stage
-+// request: its file system type, ext4 when the capability names none, as the
-+// library formats, and whether it is read-only, as the access mode asks. It
-+// leaves the mount flags out: the kernel lists them in its own form.
++// request. A file system other than ext4 answers FailedPrecondition, and stays
++// mounted (question 164). A mount that is read-only where the request is not,
++// or the other way round, answers AlreadyExists. It leaves the mount flags
++// out: the kernel lists them in its own form.
 +func compareStagedMount(mp *mount.MountPoint, vc *csi.VolumeCapability) error {
-+	fsType := vc.GetMount().GetFsType()
-+	if len(fsType) == 0 {
-+		fsType = "ext4"
++	if mp.Type != "ext4" {
++		return status.Errorf(codes.FailedPrecondition, "Staging path %s holds %s: only ext4 is supported", mp.Path, mp.Type)
 +	}
-+	ro := vc.GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY
-+
-+	var diffs []string
-+	if mp.Type != fsType {
-+		return status.Errorf(codes.FailedPrecondition, "Staging path %s holds %s, expected ext4", mp.Path, mp.Type)
-+	}
-+	if mountIsReadOnly(mp) != ro {
-+		diffs = append(diffs, fmt.Sprintf("read-only %t, asked %t", mountIsReadOnly(mp), ro))
-+	}
-+	if len(diffs) > 0 {
-+		return status.Errorf(codes.AlreadyExists, "Staging path %s is mounted with %s",
-+			mp.Path, strings.Join(diffs, "; "))
++	if ro := stageReadOnly(vc); mountIsReadOnly(mp) != ro {
++		return status.Errorf(codes.AlreadyExists, "Staging path %s is mounted with read-only %t, asked %t",
++			mp.Path, mountIsReadOnly(mp), ro)
 +	}
 +	return nil
 +}
 +
 +// growFileSystem grows the file system mounted at location to the size of
 +// device, when the device is larger. A volume made from a source and grown
-+// to the size asked for keeps the file system of its source. A reader-only
-+// volume is mounted read-only, and is not grown.
-+func growFileSystem(ctx context.Context, vc csi.VolumeCapability, device string, location string) error {
-+	if vc.GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY {
++// to the size asked for keeps the file system of its source. A read-only
++// mount, of the access mode SINGLE_NODE_READER_ONLY or of the flag ro, is
++// not grown: the grow would fail on it at every stage (question 104).
++func growFileSystem(ctx context.Context, vc *csi.VolumeCapability, device string, location string) error {
++	if stageReadOnly(vc) {
 +		return nil
-+	}
-+	// A mount made read-only by the flag ro is not grown either: the grow
-+	// would fail on it at every stage (question 104).
-+	for _, flag := range vc.GetMount().GetMountFlags() {
-+		if flag == "ro" {
-+			return nil
-+		}
 +	}
 +	// The disk was checked before mounting. Only a writable ext4
 +	// filesystem reaches the resize path. NeedResize checks whether
@@ -14734,7 +14733,13 @@ new file mode 100644
  func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapability, device string, location string) error {
 --- a/pkg/node/iscsi_stage.go
 +++ b/pkg/node/iscsi_stage.go
-@@ -34,4 +34,9 @@ import (
+@@ -19,4 +19,5 @@ package node
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"os/exec"
+@@ -34,4 +35,9 @@ import (
  )
  
 +// iscsiErrSessExists is the exit status of an iscsiadm login refused
@@ -14744,7 +14749,7 @@ new file mode 100644
 +
  // StageVolume discovers iscsi target and attachs it
  func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) error {
-@@ -44,4 +49,19 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
+@@ -44,4 +50,19 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
  	})
  
 +	// One context bounds the waits of the stage, for the device and for the
@@ -14764,115 +14769,400 @@ new file mode 100644
 +
  	pubContext := req.GetPublishContext()
  
-@@ -91,6 +111,7 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
+@@ -79,46 +100,249 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
+ 	}
+ 
+-	for _, addr := range addrs {
++	// The file system type of the stage is the capability's own, or else the
++	// one the controller sent at publish (question 167). Only ext4 is
++	// supported, so a type named either way has to be ext4, and step 3.4
++	// checks the disk whatever was named (question 164).
++	if req.GetVolumeCapability().GetMount().GetFsType() == "" {
++		if err := checkPublishedFsType(pubContext); err != nil {
++			l.Error(err.Error())
++			return err
++		}
++	}
+ 
+-		fullPortal := addr + ":" + port
++	// What this attempt makes on the node, so that a failed stage removes it
++	// and keeps what it found (question 157).
++	attempt := &stageAttempt{iqn: iqn}
++	failures := map[string]error{}
+ 
+-		_, err := exec.Command("iscsiadm", "-m", "discovery", "-p", fullPortal, "-t", iqn, "-o", "new").Output()
+-		if err != nil {
+-			l.Warnf("Unable to discover target record for target  %s error: %s", iqn, err.Error())
++	// Step 3.1: the node record of every address first (question 136).
++	var portals []string
++	for _, addr := range addrs {
++		fullPortal := addr + ":" + port
++		if err := attempt.prepareRecord(fullPortal); err != nil {
++			l.Warnf("Unable to prepare the node record of target %s at %s: %s", iqn, fullPortal, err.Error())
++			failures[fullPortal] = err
+ 			continue
+-			// msg := fmt.Sprintf("Unable to discover target record for target  %s error: %s", iqn, err.Error())
+-			// return errors.New(msg)
  		}
++		portals = append(portals, fullPortal)
++	}
  
 -		_, err = exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "new").Output()
 -		if err != nil {
-+		// -o new exits 0 for a record that exists, and writes it again; a
-+		// status 15 counts as success too, should open-iscsi answer it.
-+		if _, err := iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "-o", "new"); err != nil && iscsiadmExitCode(err) != iscsiErrSessExists {
- 			l.Warnf("Unable to create target record for target  %s error: %s", iqn, err.Error())
- 			continue
-@@ -99,9 +120,14 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
+-			l.Warnf("Unable to create target record for target  %s error: %s", iqn, err.Error())
+-			continue
+-			// msg := fmt.Sprintf("Unable to create target record for target  %s error: %s", iqn, err.Error())
+-			// return errors.New(msg)
++	// Step 3.2: rounds of logins, 1 s apart, at most loginRounds of them,
++	// until a round logs in at one address at least. A round tries every
++	// address, after a success too, and keeps every session it gets
++	// (question 165).
++	var loggedIn []string
++	for round := 1; len(portals) > 0 && len(loggedIn) == 0 && round <= loginRounds; round++ {
++		if round > 1 {
++			select {
++			case <-ctx.Done():
++				return status.FromContextError(ctx.Err()).Err()
++			case <-time.After(time.Second):
++			}
++		}
++		for _, p := range portals {
++			if err := attempt.login(p); err != nil {
++				l.Warnf("Round %d: unable to log in to target %s at %s: %s", round, iqn, p, err.Error())
++				failures[p] = err
++				continue
++			}
++			loggedIn = append(loggedIn, p)
++		}
++	}
++	if len(loggedIn) == 0 {
++		// Step 4: no address logged in. Nothing is mounted at the staging
++		// path, so the stage removes what it made and answers an error that
++		// names each address with the error of its last command.
++		var each []string
++		for _, addr := range addrs {
++			if err, ok := failures[addr+":"+port]; ok {
++				each = append(each, fmt.Sprintf("%s:%s: %s", addr, port, err.Error()))
++			}
++		}
++		msg := fmt.Sprintf("No address of target %s logged in: %s", iqn, strings.Join(each, "; "))
++		if err := attempt.undo(ctx); err != nil {
++			msg += "; cleanup: " + err.Error()
  		}
++		l.Error(msg)
++		return status.Error(codes.Internal, msg)
++	}
  
 -		out, err := exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--login").Output()
-+		_, err = iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "--login")
-+		if iscsiadmExitCode(err) == iscsiErrSessExists {
-+			// An earlier call logged in: keep its node record and session.
-+			l.Debugf("Session to target %s at %s exists already", iqn, fullPortal)
-+			err = nil
-+		}
- 		if err != nil {
- 			// t.ClearChapCred()
- 			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete").Run()
+-		if err != nil {
+-			// t.ClearChapCred()
+-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete").Run()
 -			l.Warnf("Unable to togin into target %s error: %s (%v)", iqn, out, err.Error())
-+			l.Warnf("Unable to log in to target %s: %s", iqn, err.Error())
- 			continue
- 			// msg := fmt.Sprintf("Unable to togin into target %s error: %s (%v)", iqn, out, err.Error())
-@@ -110,4 +136,22 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
- 
- 		devicePath := strings.Join([]string{deviceIPPath, fullPortal, "iscsi", iqn, "lun", lun}, "-")
-+		if err = waitForDevice(waitCtx, devicePath); err != nil {
-+			l.Errorf("Device %s did not appear: %s", devicePath, err.Error())
+-			continue
+-			// msg := fmt.Sprintf("Unable to togin into target %s error: %s (%v)", iqn, out, err.Error())
+-			// return status.Errorf(codes.Internal, msg)
++	// fail removes what this attempt made, when the staging path holds no
++	// mount and the call goes on, and answers err with the cleanup's own
++	// errors added to its message (question 157).
++	fail := func(err error) error {
++		if ctx.Err() != nil {
 +			return err
 +		}
-+		if err = checkDeviceReads(waitCtx, devicePath, jcom.DiskReadTimeout); err != nil {
-+			l.Errorf("Device %s: %s", devicePath, err.Error())
-+			if status.Code(err) == codes.Internal {
-+				// a disk that does not read is logged out, as after a
-+				// failed mount; a read that is still running is left
-+				exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--logout").Run()
-+			}
++		if mp, mErr := mountOf(np.mounter, req.GetStagingTargetPath()); mErr != nil || mp != nil {
 +			return err
-+		}
-+		if err = checkDiskFileSystem(devicePath); err != nil {
-+			l.Error(err.Error())
-+			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--logout").Run()
-+			return err
-+		}
- 		if err = FormatMountVolume(ctx, *req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
- 			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--logout").Run()
-@@ -117,4 +161,8 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
- 			return status.Errorf(codes.Internal, msg)
  		}
-+		if err = growFileSystem(ctx, *req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
-+			l.Error(err.Error())
++		if cErr := attempt.undo(ctx); cErr != nil {
++			st := status.Convert(err)
++			return status.Errorf(st.Code(), "%s; cleanup after the failed stage: %s", st.Message(), cErr.Error())
++		}
++		return err
++	}
+ 
+-		devicePath := strings.Join([]string{deviceIPPath, fullPortal, "iscsi", iqn, "lun", lun}, "-")
+-		if err = FormatMountVolume(ctx, *req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
+-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--logout").Run()
+-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete").Run()
+-			msg := fmt.Sprintf("Failure in disk attaching procedure, err %s", err.Error())
+-			l.Error(msg)
+-			return status.Errorf(codes.Internal, msg)
++	// Step 3.3: the device of the first address that logged in whose path
++	// is there, in the order of the addresses. One device is mounted.
++	devicePaths := make([]string, 0, len(loggedIn))
++	for _, p := range loggedIn {
++		devicePaths = append(devicePaths, strings.Join([]string{deviceIPPath, p, "iscsi", iqn, "lun", lun}, "-"))
++	}
++	devicePath, err := waitForDevice(waitCtx, devicePaths)
++	if err != nil {
++		l.Errorf("No device of target %s appeared: %s", iqn, err.Error())
++		return err
++	}
++	if err = checkDeviceReads(waitCtx, devicePath, jcom.DiskReadTimeout); err != nil {
++		l.Errorf("Device %s: %s", devicePath, err.Error())
++		if status.Code(err) == codes.Internal {
++			// a disk that does not read fails the stage; a read that is
++			// still running is left, with its session
++			return fail(err)
+ 		}
++		return err
++	}
++	// Step 3.4: the disk holds ext4 or nothing.
++	if err = checkDiskFileSystem(devicePath); err != nil {
++		l.Error(err.Error())
++		return fail(err)
++	}
++	if err = FormatMountVolume(ctx, *req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
++		msg := fmt.Sprintf("Failure in disk attaching procedure, err %s", err.Error())
++		l.Error(msg)
++		return fail(status.Error(codes.Internal, msg))
++	}
++	// Step 3.5: a grow that fails leaves the mount and its sessions to the
++	// retry.
++	if err = growFileSystem(ctx, req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
++		l.Error(err.Error())
++		return err
++	}
++	return nil
++}
++
++// checkPublishedFsType reads the file system type that ControllerPublishVolume
++// put into the publish context (question 167). The value "undefined", an
++// empty value, or no key, as in the publish context of an earlier release,
++// names no type. A named type other than ext4 answers FailedPrecondition
++// (question 164). The marker goes to no command.
++func checkPublishedFsType(pubContext map[string]string) error {
++	switch fs := pubContext["fs_type"]; fs {
++	case "", "undefined", "ext4":
+ 		return nil
++	default:
++		return status.Errorf(codes.FailedPrecondition,
++			"The publish context names the file system type %s: only ext4 is supported", fs)
+ 	}
++}
+ 
+-	return nil
++// loginRounds is the most rounds of logins a stage tries while no address
++// of the target logs in (question 136).
++const loginRounds = 7
++
++// stageAttempt is what one stage makes on the node: the node records it
++// creates, the sessions it opens, and the first-login setting it changes on a
++// record it finds. A failed stage removes what it made and keeps what it found
++// (question 157).
++type stageAttempt struct {
++	iqn      string
++	created  []string          // portals whose node record this attempt created
++	opened   []string          // portals where this attempt opened a session
++	retryMax map[string]string // a found record's setting before the change
++}
++
++// prepareRecord finds the node record of the target at portal, or creates it,
++// and sets its first login to give up after one login_timeout (question 136).
++// It runs no -o new on a record that exists, which would write over an
++// operator's settings, and keeps that record's setting for undo.
++func (a *stageAttempt) prepareRecord(portal string) error {
++	out, err := iscsiadm("-m", "node", "-p", portal, "-T", a.iqn)
++	switch {
++	case err == nil:
++		if v, ok := recordSetting(out, "node.session.initial_login_retry_max"); ok {
++			if a.retryMax == nil {
++				a.retryMax = map[string]string{}
++			}
++			a.retryMax[portal] = v
++		}
++	case iscsiadmExitCode(err) == iscsiErrNoObjsFound:
++		if _, err := iscsiadm("-m", "node", "-p", portal, "-T", a.iqn, "-o", "new"); err != nil {
 +			return err
 +		}
- 		return nil
- 	}
++		a.created = append(a.created, portal)
++	default:
++		return err
++	}
++	_, err = iscsiadm("-m", "node", "-p", portal, "-T", a.iqn, "-o", "update",
++		"-n", "node.session.initial_login_retry_max", "-v", "1")
++	return err
++}
++
++// login logs in to the target at portal. A session that is there already,
++// exit status 15, counts as a login, and is the stage's to reuse and not to
++// log out of.
++func (a *stageAttempt) login(portal string) error {
++	_, err := iscsiadm("-m", "node", "-p", portal, "-T", a.iqn, "--login")
++	if err == nil {
++		a.opened = append(a.opened, portal)
++		return nil
++	}
++	if iscsiadmExitCode(err) == iscsiErrSessExists {
++		return nil
++	}
++	return err
++}
++
++// undo logs out of each session the attempt opened, deletes each node record
++// it created, and puts back the first-login setting of each record it found.
++// A record whose logout failed stays, with its session. undo starts no command
++// once ctx is done, and answers the errors of its commands, joined.
++func (a *stageAttempt) undo(ctx context.Context) error {
++	var errs []error
++	loggedIn := map[string]bool{}
++	for _, p := range a.opened {
++		if ctx.Err() != nil {
++			return errors.Join(append(errs, ctx.Err())...)
++		}
++		if _, err := iscsiadm("-m", "node", "-p", p, "-T", a.iqn, "--logout"); err != nil {
++			errs = append(errs, err)
++			loggedIn[p] = true
++		}
++	}
++	for _, p := range a.created {
++		if loggedIn[p] {
++			continue
++		}
++		if ctx.Err() != nil {
++			return errors.Join(append(errs, ctx.Err())...)
++		}
++		if _, err := iscsiadm("-m", "node", "-p", p, "-T", a.iqn, "-o", "delete"); err != nil {
++			errs = append(errs, err)
++		}
++	}
++	for p, v := range a.retryMax {
++		if ctx.Err() != nil {
++			return errors.Join(append(errs, ctx.Err())...)
++		}
++		if _, err := iscsiadm("-m", "node", "-p", p, "-T", a.iqn, "-o", "update",
++			"-n", "node.session.initial_login_retry_max", "-v", v); err != nil {
++			errs = append(errs, err)
++		}
++	}
++	return errors.Join(errs...)
++}
++
++// recordSetting reads the value of name from the output of iscsiadm -m node
++// for one record, whose lines read "name = value".
++func recordSetting(out []byte, name string) (string, bool) {
++	for _, line := range strings.Split(string(out), "\n") {
++		k, v, ok := strings.Cut(line, "=")
++		if ok && strings.TrimSpace(k) == name {
++			return strings.TrimSpace(v), true
++		}
++	}
++	return "", false
+ }
+ 
 ```
 
-**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. It adds `errors` to `host.go`, as the diff of [impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up](#impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up) does: keep one import when merging. Step 3.4 checks the disk for ext4 before a read-only mount. The diff answers FailedPrecondition to a reader-only volume without a file system. The implementation follows [Q131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only) and [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount). For either cause of read-only access, the node formats a verified blank disk before the read-only mount. Step 3.4 of the stage specifies the filesystem for the first format.
+**[impl_plugin_node_stage_mounts_reader_only_volume_read_only](#impl_plugin_node_stage_mounts_reader_only_volume_read_only)**, stage 5. `stageReadOnly` takes a mount as read-only for SINGLE_NODE_READER_ONLY, and for a writer when the last of `ro` and `rw` among the options of its mount flags is `ro`. `stageMountOptions` passes the other options in their order, and `ro` alone and last. A read-only stage of a blank disk runs `mkfs.ext4 -F -m0` itself, and then mounts the disk read-only; a disk that holds ext4 is mounted read-only with no repair ([question 131](#131-td_plugin_node_reader_only_first_stage_formats_empty_disk_then_mounts_read_only), [Q153](#153-td_plugin_node_formats_blank_disk_before_effective_read_only_mount)). The stage diff calls `stageReadOnly` too. The diff runs `mkfs.ext4` through the library's runner, and the implementation through the call's ([question 60](#60-td_plugin_node_every_command_stops_with_its_call)). Merged after the diff of [impl_plugin_node_log_names_no_mount_flags](#impl_plugin_node_log_names_no_mount_flags), the options go to the library as sensitive options, `ro` among them, which the library reads there too.
 
 ```diff
 --- a/pkg/node/host.go
 +++ b/pkg/node/host.go
-@@ -5,4 +5,5 @@ import (
- 	"crypto/sha256"
- 	"encoding/base64"
-+	"errors"
- 	"fmt"
- 	"os"
-@@ -112,7 +113,19 @@ func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapabilit
+@@ -9,4 +9,5 @@ import (
+ 	"os/exec"
+ 	"path/filepath"
++	"strings"
+ 	"time"
+ 
+@@ -112,5 +113,27 @@ func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapabilit
  
  	fsType := volumeCapability.GetMount().GetFsType()
 -	mOpt := volumeCapability.GetMount().GetMountFlags()
-+	mOpt := append([]string{}, volumeCapability.GetMount().GetMountFlags()...)
++	readOnly := stageReadOnly(&volumeCapability)
++	mOpt := stageMountOptions(&volumeCapability, readOnly)
 +
 +	// With ro among the options the library neither formats nor repairs the
 +	// device, and answers UnformattedReadOnly when it holds no file system.
-+	readOnly := volumeCapability.GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY
++	// So a read-only stage formats a blank disk itself, once, with the
++	// library's arguments for ext4, and then mounts it read-only (questions
++	// 131 and 153). The stage has read the disk and checked its file system
++	// before this call, and only ext4 or no file system reaches it.
 +	if readOnly {
-+		mOpt = append(mOpt, "ro")
++		format, err := m.GetDiskFormat(device)
++		if err != nil {
++			return status.Errorf(codes.Internal, "Unable to read the file system of %s: %s", device, err.Error())
++		}
++		if format == "" {
++			l.Debugf("Formatting blank device %s as ext4 before its read-only mount", device)
++			// the call's runner once the commands diff is merged (question 60)
++			if out, err := m.Exec.Command("mkfs.ext4", "-F", "-m0", device).CombinedOutput(); err != nil {
++				return status.Errorf(codes.Internal, "Unable to format %s as ext4: %s: %s",
++					device, err.Error(), strings.TrimSpace(string(out)))
++			}
++		}
 +	}
  
  	if err = m.FormatAndMount(device, location, fsType, mOpt); err != nil {
-+		var mErr mount.MountError
-+		if readOnly && errors.As(err, &mErr) && mErr.Type == mount.UnformattedReadOnly {
-+			return status.Errorf(codes.FailedPrecondition,
-+				"Device %s of a reader-only volume holds no file system; it is not formatted", device)
+@@ -125,4 +148,48 @@ func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapabilit
+ }
+ 
++// stageReadOnly says whether a stage mounts the volume read-only: always for
++// the access mode SINGLE_NODE_READER_ONLY, and otherwise when the last of the
++// options ro and rw among the mount flags is ro, as the kernel reads them. A
++// flag can hold several options joined by commas, as "ro,noatime".
++func stageReadOnly(vc *csi.VolumeCapability) bool {
++	if vc.GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY {
++		return true
++	}
++	ro := false
++	for _, flag := range vc.GetMount().GetMountFlags() {
++		for _, o := range strings.Split(flag, ",") {
++			switch strings.TrimSpace(o) {
++			case "ro":
++				ro = true
++			case "rw":
++				ro = false
++			}
 +		}
- 		msg = fmt.Sprintf("Unable to mount device %s, Err: %s",
- 			location, err.Error())
++	}
++	return ro
++}
++
++// stageMountOptions gives the mount flags of a stage in their order, without
++// their options ro and rw, and with a standalone ro last when the mount is
++// read-only: the library sees ro only as an option of its own.
++func stageMountOptions(vc *csi.VolumeCapability, readOnly bool) []string {
++	var opts []string
++	for _, flag := range vc.GetMount().GetMountFlags() {
++		var kept []string
++		for _, o := range strings.Split(flag, ",") {
++			if t := strings.TrimSpace(o); t != "" && t != "ro" && t != "rw" {
++				kept = append(kept, t)
++			}
++		}
++		if len(kept) > 0 {
++			opts = append(opts, strings.Join(kept, ","))
++		}
++	}
++	if readOnly {
++		opts = append(opts, "ro")
++	}
++	return opts
++}
++
+ func MountNFSVolume(ctx context.Context, volumeCapability csi.VolumeCapability, addr string, nfsPath string, destination string) error {
+ 	l := jcom.LFC(ctx)
 --- a/pkg/node/iscsi_stage.go
 +++ b/pkg/node/iscsi_stage.go
-@@ -115,5 +115,7 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
+@@ -115,5 +115,6 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
  			msg := fmt.Sprintf("Failure in disk attaching procedure, err %s", err.Error())
  			l.Error(msg)
 -			return status.Errorf(codes.Internal, msg)
-+			// Keep the code of FormatMountVolume: FailedPrecondition for a
-+			// reader-only volume without a file system, Internal otherwise.
++			// Keep the code of FormatMountVolume's error.
 +			return status.Error(status.Code(err), msg)
  		}
  		return nil
 ```
 
-**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. The hash moves to `TargetNameHash` in `pkg/common`. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1. `iscsiadm` exits with status 21 when it finds no session or no record, which counts as an empty list. Left out for length: the removal of `ISCSiUnStageVolume`, `UnStageVolume` and `UMountDevice`. Merged after the commands diff, `iscsiadmList` takes the call's context. The diff keeps today's one unmount, and returns before the logout when it fails. The item unmounts in attempts, logs the processes that hold the mount, and logs out when every attempt on a verified mount has failed ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)); the implementation follows the item. The implementation checks ownership before each unmount under [Q147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount) and continues through every verified layer under [Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path). It also unmounts a stale layer at the requested path when host sysfs confirms its device is gone ([Q156](#156-td_plugin_node_unstage_unmounts_stale_mount_without_block_device)). The diff matches each target whose name ends with `:` and the hash. The item matches the whole name, with the node's prefix from `--iqnprefix`, and the stage refuses a target of another name ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the implementation follows the item.
+**[impl_plugin_node_unstage_logs_out](#impl_plugin_node_unstage_logs_out)**, stage 5. The hash moves to `TargetNameHash` in `pkg/common`, and `TargetName` makes the whole name of the target with the node's new flag `--iqnprefix` ([question 132](#132-td_plugin_node_unstage_logs_out_of_target_named_by_node_prefix_and_hash)); the logout matches that whole name. The new flag `--unmountattempts` gives the number of refused unmounts. It calls `iscsiadm` and `iscsiadmExitCode` of stage 1, and `waitContext` of the stage diff. `iscsiadm` exits with status 21 when it finds no session or no record, which counts as an empty list. The new file `pkg/node/holders.go` holds the iSCSI build's unstage. It reads the mounts at the staging path from mountinfo, the visible one first, and checks the owner of the visible one before each unmount, by the session and LUN of its device in the host's sysfs ([question 147](#147-td_plugin_node_unstage_checks_mount_ownership_before_each_unmount)). It unmounts every mount of the volume in one call, and a mount whose device is gone from sysfs ([Q154](#154-td_plugin_node_unstage_removes_all_verified_mounts_at_staging_path), [Q156](#156-td_plugin_node_unstage_unmounts_stale_mount_without_block_device)). A mount of another volume on top, or one whose owner it cannot tell, answers Internal with nothing unmounted ([Q155](#155-td_plugin_node_unstage_returns_internal_when_mount_ownership_blocks_cleanup)). Only a refused unmount counts as an attempt, a second apart, and each one logs the processes that hold the mount. When the attempts are used up on a mount of the volume, the node logs out and answers Internal ([question 124](#124-td_plugin_node_unstage_unmounts_in_attempts_logs_holders_then_logs_out)). An unmount that has not ended within a second is forced only after the mount on top is checked again. The NFS build keeps `UmountVolume`. Merged after the commands diff, `iscsiadmList` and the unmounts take the call's context. Left out for length: the removal of `ISCSiUnStageVolume`, `UnStageVolume` and `UMountDevice`, and the check of the prefix at start, which is [impl_plugin_failed_setup_ends_the_process](#impl_plugin_failed_setup_ends_the_process)'s.
 
 ```diff
+--- a/app/joviandssplugin/main.go
++++ b/app/joviandssplugin/main.go
+@@ -104,4 +104,6 @@ func handleArgs() *jcom.JovianDSSCfg {
+ 
+ 	flag.StringVar(&jcom.NodeID, "nodeid", "", "Id of the kubernetes node")
++	flag.StringVar(&jcom.IqnPrefix, "iqnprefix", jcom.DefaultIqnPrefix, "Prefix of the names of the iSCSI targets: the controller's iscsi.iqn")
++	flag.IntVar(&jcom.UnmountAttempts, "unmountattempts", jcom.DefaultUnmountAttempts, "How many refused unmounts an unstage tries, a second apart")
+ 	flag.StringVar(&configPath, "config", "", "Path to configuration file")
+ 	flag.StringVar(&logLevel, "loglevel", "WARNING", "Log Level, default is Warning")
 --- a/pkg/common/common.go
 +++ b/pkg/common/common.go
 @@ -20,4 +20,5 @@ package common
@@ -14881,7 +15171,7 @@ new file mode 100644
 +	"crypto/sha256"
  	"encoding/base32"
  	"fmt"
-@@ -192,4 +193,11 @@ func LFC(ctx context.Context) *logrus.Entry {
+@@ -192,4 +193,18 @@ func LFC(ctx context.Context) *logrus.Entry {
  }
  
 +// TargetNameHash is the part of a target's name that the driver takes from a
@@ -14891,8 +15181,36 @@ new file mode 100644
 +	return fmt.Sprintf("%x", sha256.Sum256([]byte(volumeID)))
 +}
 +
++// TargetName is the whole name of a volume's target: the IQN prefix, ':' and
++// TargetNameHash of the volume ID. The node makes it at unstage with its flag
++// --iqnprefix, which has to be the controller's iscsi.iqn (question 132).
++func TargetName(prefix string, volumeID string) string {
++	return prefix + ":" + TargetNameHash(volumeID)
++}
++
  // Takes inut string and converts it to JBase64 string
  func JBase32FromStr(in string) (out string) {
+--- a/pkg/common/vars.go
++++ b/pkg/common/vars.go
+@@ -43,4 +43,18 @@ var Version string
+ var NodeID string
+ 
++// IqnPrefix is the prefix of the names of the plugin's iSCSI targets
++// (--iqnprefix), which has to be the controller's iscsi.iqn.
++var IqnPrefix = DefaultIqnPrefix
++
++// DefaultIqnPrefix is the controller's iscsi.iqn when it is not set.
++const DefaultIqnPrefix = "iqn.csi.2019-04"
++
++// UnmountAttempts is how many refused unmounts an unstage tries, a second
++// apart (--unmountattempts). A value at or below 0 counts as the default.
++var UnmountAttempts = DefaultUnmountAttempts
++
++// DefaultUnmountAttempts is the value of --unmountattempts when it is not set.
++const DefaultUnmountAttempts = 16
++
+ // Log level
+ var LogLevel string
 --- a/pkg/driver/iscsi_driver.go
 +++ b/pkg/driver/iscsi_driver.go
 @@ -19,5 +19,4 @@ package driver
@@ -14925,9 +15243,361 @@ new file mode 100644
 +	iqn := fmt.Sprintf("%s:%s", prefix, jcom.TargetNameHash(ld.VDS()))
  
  	if len(iqn) > 255 {
+new file mode 100644
+--- /dev/null
++++ b/pkg/node/holders.go
+@@ -0,0 +1,348 @@
++/*
++Copyright (c) 2026 Open-E, Inc.
++All Rights Reserved.
++
++Licensed under the Apache License, Version 2.0 (the "License"); you may
++not use this file except in compliance with the License. You may obtain
++a copy of the License at
++
++     http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
++WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
++License for the specific language governing permissions and limitations
++under the License.
++*/
++
++package node
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"syscall"
++	"time"
++
++	log "github.com/sirupsen/logrus"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	mount "k8s.io/mount-utils"
++
++	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
++)
++
++// The host's sysfs and processes, as the node's mount of the host's / shows
++// them. Unit tests point them at directories of their own.
++var (
++	hostSysBlock   = "/host/sys/dev/block"
++	hostSysSession = "/host/sys/class/iscsi_session"
++	hostProc       = "/host/proc"
++)
++
++// mountOwner is what the node knows of the owner of a mount.
++type mountOwner int
++
++const (
++	ownerUnknown mountOwner = iota // the node cannot tell
++	ownerVolume                    // LUN 0 of the volume's target
++	ownerOther                     // another target, or another LUN
++	ownerStale                     // the device is gone from the host's sysfs
++)
++
++// iscsiUnstage is NodeUnstageVolume of the iSCSI build. The mounts of the
++// volume come off its staging path, the owner of each checked before its
++// unmount, and then the node logs out of the volume's target and deletes its
++// node records. The attempts run under the stage's wait context; when it
++// ends first, the call answers its code and runs no logout (question 73).
++func (np *NodePlugin) iscsiUnstage(ctx context.Context, volumeID string, path string) error {
++	l := jcom.LFC(ctx).WithFields(log.Fields{
++		"func":    "iscsiUnstage",
++		"section": "node",
++	})
++	target := jcom.TargetName(jcom.IqnPrefix, volumeID)
++
++	waitCtx, cancelWait := waitContext(ctx)
++	defer cancelWait()
++	stuck, err := unmountStagingLayers(waitCtx, l, filepath.Clean(path), target, jcom.UnmountAttempts)
++	if err != nil {
++		return err
++	}
++	if err := np.ISCSiLogoutVolume(ctx, target); err != nil {
++		return err
++	}
++	if stuck != "" {
++		// every attempt on a mount of the volume was refused: the node
++		// logged out all the same (question 124)
++		return status.Errorf(codes.Internal, "Staging path %s: %s; the node logged out of target %s", path, stuck, target)
++	}
++	return nil
++}
++
++// unmountStagingLayers takes the mounts of the volume off path, the visible
++// one first, and reads the stack again after each unmount (question 154). It
++// unmounts a mount of the volume's target, and one whose device is gone
++// (question 156). A mount of another volume on top, or one whose owner it
++// cannot tell, answers Internal and leaves every mount, session and node
++// record in place (questions 147 and 155). The volume is gone from path when
++// no mount is left there, or when each one left is another volume's.
++//
++// Only an unmount that fails counts as an attempt, attempts of them at most,
++// a second apart (question 124). When they are used up and the volume's
++// mount is still on top, it answers what stayed, and the caller logs out.
++func unmountStagingLayers(ctx context.Context, l *log.Entry, path string, target string, attempts int) (string, error) {
++	if attempts <= 0 {
++		attempts = jcom.DefaultUnmountAttempts
++	}
++	refusals := 0
++	var last string
++	for {
++		if err := ctx.Err(); err != nil {
++			return "", status.FromContextError(err).Err()
++		}
++		layers, err := stagingLayers(path)
++		if err != nil {
++			return "", err
++		}
++		others := 0
++		for _, mi := range layers {
++			if o, _ := ownerOf(mi, target); o == ownerOther {
++				others++
++			}
++		}
++		if others == len(layers) {
++			return "", nil
++		}
++
++		top := layers[0]
++		switch o, why := ownerOf(top, target); o {
++		case ownerOther:
++			return "", status.Errorf(codes.Internal,
++				"Staging path %s: the mount on top, of %s, is another volume's (%s); nothing is unmounted", path, top.Source, why)
++		case ownerUnknown:
++			return "", status.Errorf(codes.Internal,
++				"Staging path %s: the owner of the mount on top, of %s, cannot be told (%s); nothing is unmounted", path, top.Source, why)
++		}
++
++		if refusals >= attempts {
++			return fmt.Sprintf("the mount of %s stayed after %d refused unmounts: %s", top.Source, refusals, last), nil
++		}
++		err = unmountOnce(ctx, path, target)
++		if err == nil {
++			l.Debugf("Unmounted %s from %s", top.Source, path)
++			continue
++		}
++		refusals++
++		last = fmt.Sprintf("%s; held by %s", err.Error(), strings.Join(mountHolders(top.Major, top.Minor), ", "))
++		l.Warnf("Unmount %d of %d of %s refused: %s", refusals, attempts, path, last)
++		if refusals < attempts {
++			select {
++			case <-ctx.Done():
++			case <-time.After(time.Second):
++			}
++		}
++	}
++}
++
++// stagingLayers lists the mounts at path, from the node's mountinfo, the
++// visible one first. Of two mounts at one path, the one that names the other
++// as its parent is above it.
++func stagingLayers(path string) ([]mount.MountInfo, error) {
++	infos, err := mount.ParseMountInfo("/proc/self/mountinfo")
++	if err != nil {
++		return nil, status.Errorf(codes.Internal, "Unable to read the mounts of the node: %s", err.Error())
++	}
++	var at []mount.MountInfo
++	for _, mi := range infos {
++		if mi.MountPoint == path {
++			at = append(at, mi)
++		}
++	}
++	return visibleFirst(at), nil
++}
++
++// visibleFirst orders the mounts of one path, the visible one first.
++func visibleFirst(at []mount.MountInfo) []mount.MountInfo {
++	var ordered []mount.MountInfo
++	for len(at) > 0 {
++		top := -1
++		for i := range at {
++			covered := false
++			for j := range at {
++				if j != i && at[j].ParentID == at[i].ID {
++					covered = true
++					break
++				}
++			}
++			if !covered {
++				top = i
++				break
++			}
++		}
++		if top < 0 {
++			// a loop, which mountinfo does not hold: keep its order
++			return append(ordered, at...)
++		}
++		ordered = append(ordered, at[top])
++		at = append(at[:top], at[top+1:]...)
++	}
++	return ordered
++}
++
++// ownerOf tells whose a mount is by its device, as the stage tells whose a
++// device is: the device's entry in the host's sysfs resolves under a
++// session<N> whose targetname is target, and the last field of its SCSI
++// address, H:C:T:L, is LUN 0. A device whose entry is gone, while the
++// directory of the entries reads, is the volume's own stale mount at its own
++// path (question 156). A device of major 0, an entry that does not resolve
++// and a device of no session are mounts whose owner the node cannot tell. It
++// answers, beside the owner, what an error's message can name.
++func ownerOf(mi mount.MountInfo, target string) (mountOwner, string) {
++	if mi.Major == 0 {
++		return ownerUnknown, fmt.Sprintf("device %d:%d is no disk", mi.Major, mi.Minor)
++	}
++	dev := fmt.Sprintf("%d:%d", mi.Major, mi.Minor)
++	link, err := filepath.EvalSymlinks(filepath.Join(hostSysBlock, dev, "device"))
++	if err != nil {
++		if _, lErr := os.Lstat(filepath.Join(hostSysBlock, dev)); os.IsNotExist(lErr) {
++			if _, dErr := os.ReadDir(hostSysBlock); dErr == nil {
++				return ownerStale, fmt.Sprintf("device %s is gone", dev)
++			}
++		}
++		return ownerUnknown, fmt.Sprintf("device %s: %s", dev, err.Error())
++	}
++	session := ""
++	for _, part := range strings.Split(link, string(filepath.Separator)) {
++		if n, ok := strings.CutPrefix(part, "session"); ok {
++			if _, err := strconv.Atoi(n); err == nil {
++				session = part
++			}
++		}
++	}
++	if session == "" {
++		return ownerUnknown, fmt.Sprintf("device %s belongs to no iSCSI session", dev)
++	}
++	name, err := os.ReadFile(filepath.Join(hostSysSession, session, "targetname"))
++	if err != nil {
++		return ownerUnknown, fmt.Sprintf("device %s: %s", dev, err.Error())
++	}
++	hctl := strings.Split(filepath.Base(link), ":")
++	lun := hctl[len(hctl)-1]
++	got := strings.TrimSuffix(string(name), "\n")
++	if got == target && lun == "0" {
++		return ownerVolume, ""
++	}
++	return ownerOther, fmt.Sprintf("device %s is LUN %s of target %s", dev, lun, got)
++}
++
++// unmountOnce is one attempt: umount, and when it has not ended within a
++// second, a check that the visible mount is still the volume's, or its stale
++// mount, before umount -f. The library's UnmountWithForce runs the two with
++// nothing between them, so the unstage runs them itself.
++func unmountOnce(ctx context.Context, path string, target string) error {
++	// the call's runner once the commands diff is merged (question 60)
++	tctx, cancel := context.WithTimeout(ctx, time.Second)
++	defer cancel()
++	out, err := exec.CommandContext(tctx, "umount", path).CombinedOutput()
++	if err == nil {
++		return nil
++	}
++	if tctx.Err() == nil || ctx.Err() != nil {
++		return fmt.Errorf("umount %s: %w: %s", path, err, strings.TrimSpace(string(out)))
++	}
++	layers, err := stagingLayers(path)
++	if err != nil {
++		return err
++	}
++	if len(layers) == 0 {
++		return nil
++	}
++	if o, why := ownerOf(layers[0], target); o != ownerVolume && o != ownerStale {
++		// the next look at the stack answers the error
++		return fmt.Errorf("umount %s did not end within a second, and the mount on top changed: %s", path, why)
++	}
++	out, err = exec.CommandContext(ctx, "umount", "-f", path).CombinedOutput()
++	if err != nil {
++		return fmt.Errorf("umount -f %s: %w: %s", path, err, strings.TrimSpace(string(out)))
++	}
++	return nil
++}
++
++// mountHolders names the processes of the host that hold the file system of
++// the device major:minor: their current directory, their root, their
++// executable, a file in fd/ or a file in maps is on it. It reads them in the
++// host's /proc, and passes over a process it cannot read.
++func mountHolders(major int, minor int) []string {
++	procs, err := os.ReadDir(hostProc)
++	if err != nil {
++		return []string{fmt.Sprintf("unknown (%s)", err.Error())}
++	}
++	var held []string
++	for _, p := range procs {
++		if _, err := strconv.Atoi(p.Name()); err != nil {
++			continue
++		}
++		dir := filepath.Join(hostProc, p.Name())
++		file := holdsFile(dir, major, minor)
++		if file == "" {
++			continue
++		}
++		comm, _ := os.ReadFile(filepath.Join(dir, "comm"))
++		held = append(held, fmt.Sprintf("pid %s (%s) %s", p.Name(), strings.TrimSpace(string(comm)), file))
++	}
++	if len(held) == 0 {
++		return []string{"no process found"}
++	}
++	return held
++}
++
++// holdsFile answers the first file of the process at dir that is on the
++// device major:minor, and "" when it has none.
++func holdsFile(dir string, major int, minor int) string {
++	links := []string{"cwd", "root", "exe"}
++	if fds, err := os.ReadDir(filepath.Join(dir, "fd")); err == nil {
++		for _, fd := range fds {
++			links = append(links, filepath.Join("fd", fd.Name()))
++		}
++	}
++	for _, link := range links {
++		var st syscall.Stat_t
++		if syscall.Stat(filepath.Join(dir, link), &st) != nil {
++			continue
++		}
++		if ma, mi := devNumbers(st.Dev); ma == major && mi == minor {
++			target, _ := os.Readlink(filepath.Join(dir, link))
++			return target
++		}
++	}
++	maps, err := os.ReadFile(filepath.Join(dir, "maps"))
++	if err != nil {
++		return ""
++	}
++	// address perms offset major:minor inode path, the device in hexadecimal
++	for _, line := range strings.Split(string(maps), "\n") {
++		f := strings.Fields(line)
++		if len(f) < 6 {
++			continue
++		}
++		maHex, miHex, ok := strings.Cut(f[3], ":")
++		ma, err1 := strconv.ParseUint(maHex, 16, 32)
++		mi, err2 := strconv.ParseUint(miHex, 16, 32)
++		if ok && err1 == nil && err2 == nil && int(ma) == major && int(mi) == minor {
++			return f[5]
++		}
++	}
++	return ""
++}
++
++// devNumbers splits a device number of Linux into its major and minor
++// numbers, as glibc's major() and minor() do.
++func devNumbers(dev uint64) (int, int) {
++	major := ((dev >> 8) & 0xfff) | ((dev >> 32) &^ 0xfff)
++	minor := (dev & 0xff) | ((dev >> 12) &^ 0xff)
++	return int(major), int(minor)
++}
 --- a/pkg/node/iscsi_stage.go
 +++ b/pkg/node/iscsi_stage.go
-@@ -193,2 +193,71 @@ func (np *NodePlugin) ISCSiUnStageVolume(ctx context.Context, req *csi.NodeStage
+@@ -193,2 +193,72 @@ func (np *NodePlugin) ISCSiUnStageVolume(ctx context.Context, req *csi.NodeStage
  	return nil
  }
 +
@@ -14937,10 +15607,12 @@ new file mode 100644
 +
 +// ISCSiLogoutVolume logs out of the target of a volume, portal by portal, and
 +// deletes its node records. An unstage carries no publish context, so the
-+// target is the one whose name ends with ':' and the hash the driver took of
-+// the volume ID. A volume with no session and no record is unstaged already.
-+// A command that fails answers Internal, with the command and its output.
-+func (np *NodePlugin) ISCSiLogoutVolume(ctx context.Context, volumeID string) error {
++// target is the one whose whole name is target, the node's prefix, ':' and
++// the hash of the volume ID; a target whose name ends with the same hash
++// under another prefix is not touched (question 132). A volume with no
++// session and no record is unstaged already. A command that fails answers
++// Internal, with the command and its output.
++func (np *NodePlugin) ISCSiLogoutVolume(ctx context.Context, target string) error {
 +	l := jcom.LFC(ctx).WithFields(log.Fields{
 +		"func":    "ISCSiLogoutVolume",
 +		"section": "node",
@@ -14955,9 +15627,8 @@ new file mode 100644
 +		return err
 +	}
 +
-+	suffix := ":" + jcom.TargetNameHash(volumeID)
 +	for pt := range sessions {
-+		if strings.HasSuffix(pt[1], suffix) {
++		if pt[1] == target {
 +			if _, err := iscsiadm("-m", "node", "-p", pt[0], "-T", pt[1], "--logout"); err != nil {
 +				return status.Error(codes.Internal, err.Error())
 +			}
@@ -14965,7 +15636,7 @@ new file mode 100644
 +		}
 +	}
 +	for pt := range records {
-+		if strings.HasSuffix(pt[1], suffix) {
++		if pt[1] == target {
 +			if _, err := iscsiadm("-m", "node", "-p", pt[0], "-T", pt[1], "-o", "delete"); err != nil {
 +				return status.Error(codes.Internal, err.Error())
 +			}
@@ -15001,17 +15672,22 @@ new file mode 100644
 +}
 --- a/pkg/node/nodeplugin.go
 +++ b/pkg/node/nodeplugin.go
-@@ -161,4 +161,10 @@ func (np *NodePlugin) NodeUnstageVolume(
- 	}
+@@ -151,4 +151,15 @@ func (np *NodePlugin) NodeUnstageVolume(
  
+ 	l.Debugf("Node Unstage Volume %s", req.GetVolumeId())
++
++	// The iSCSI build checks the owner of each mount at the staging path
++	// before it unmounts it, and then logs out of the volume's target
++	// (questions 147 and 154 to 156). The NFS build unmounts its share.
 +	if jcom.PluginProtocol == jcom.ISCSI {
-+		if err := np.ISCSiLogoutVolume(ctx, req.GetVolumeId()); err != nil {
++		if err := np.iscsiUnstage(ctx, req.GetVolumeId(), req.GetStagingTargetPath()); err != nil {
 +			return nil, err
 +		}
++		return &csi.NodeUnstageVolumeResponse{}, nil
 +	}
 +
- 	return &csi.NodeUnstageVolumeResponse{}, nil
- }
+ 	var ok bool
+ 	var umounter mount.MounterForceUnmounter
 ```
 
 **[impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up](#impl_plugin_node_publish_and_unpublish_check_mounts_and_clean_up)**, stage 5. `removeFailedTarget` is the cleanup of a failed bind of [question 123](#123-td_plugin_node_failed_publish_removes_its_mount_and_target_path), and calls `withCall` of the diff of [impl_plugin_node_commands_bound_by_their_call](#impl_plugin_node_commands_bound_by_their_call). It calls the helpers that read a mount, which the diff of [impl_plugin_node_stage_finds_session_waits_for_device_and_mounts](#impl_plugin_node_stage_finds_session_waits_for_device_and_mounts) adds. It reads the capability from the request, since the diff of the node's checks removes `vcap` from `publish.go`. The diff answers Internal to every failed mount check: the item unmounts a corrupted mount, and expects read-only for the mount flag `ro` as well, and the implementation follows the item.
