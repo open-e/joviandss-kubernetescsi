@@ -20,6 +20,7 @@ package rest
 import (
 	"context"
 	"fmt"
+	"net/url"
 )
 
 // pageQuery adds the paging to the path of a list. Every list request
@@ -50,6 +51,22 @@ func (s *RestEndpoint) GetVolumesEntries(ctx context.Context, pool string, page,
 // tells them apart.
 func (s *RestEndpoint) GetSnapshotsEntries(ctx context.Context, pool string, page, perPage int) ([]ResourceSnapshotShort, RestError) {
 	path := apiPath("/pools/%s/volumes/snapshots", pool).page(page, perPage)
+	return readEntries[ResourceSnapshotShort](ctx, s, path, getSnapshotsEntriesErrors)
+}
+
+// SearchSnapshots returns the snapshots of the pool whose name matches
+// name, in one reply: per_page=0 returns each match once, where a walk of
+// pages can skip one or return it twice. JovianDSS has no route to one
+// snapshot by its name. It takes search as a pattern, matches it anywhere
+// in a name and ignores case, so the caller keeps the entries of the exact
+// name. The list holds the snapshots of zvols and of NAS volumes together.
+// It holds the entries of GetSnapshotsEntries, and a missing pool is
+// answered as there, so the call takes that call's table of errors.
+func (s *RestEndpoint) SearchSnapshots(ctx context.Context, pool string, name string) ([]ResourceSnapshotShort, RestError) {
+	path := apiPath("/pools/%s/snapshots", pool)
+	if path.err == nil {
+		path.path += "?search=" + url.QueryEscape(name) + "&per_page=0"
+	}
 	return readEntries[ResourceSnapshotShort](ctx, s, path, getSnapshotsEntriesErrors)
 }
 
