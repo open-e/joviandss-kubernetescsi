@@ -189,6 +189,22 @@ func (np *NodePlugin) NodePublishVolume(
 
 	l.Debugf("Node Publish Volume %s", req.GetVolumeId())
 
+	// Check the request before anything is made on the node. The capability
+	// comes before the staging path: a request without a capability may
+	// carry no staging path either, and answers InvalidArgument.
+	if len(req.GetVolumeId()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
+	}
+	if len(req.GetTargetPath()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
+	}
+	if req.GetVolumeCapability() == nil {
+		return nil, status.Error(codes.InvalidArgument, "Volume capability missing in request")
+	}
+	if len(req.GetStagingTargetPath()) == 0 {
+		return nil, status.Error(codes.FailedPrecondition, "Staging target path not set")
+	}
+
 	var msg string
 	var err error
 	var exists bool
@@ -200,15 +216,23 @@ func (np *NodePlugin) NodePublishVolume(
 	}
 
 	// Some activity are taking place with target staging path
+	created := false
 	if exists == false {
 		l.Debugf("Target path do not exists, creating")
 		if err = os.MkdirAll(req.GetTargetPath(), 0o640); err != nil {
 			msg = fmt.Sprintf("Unable to create directory %s, Error:%s", req.GetTargetPath(), err.Error())
 			return nil, status.Error(codes.Internal, msg)
 		}
+		created = true
 	}
 
 	if err := np.PublishVolume(ctx, req); err != nil {
+		// A failed publish leaves no directory that this call made.
+		if created {
+			if rErr := os.Remove(req.GetTargetPath()); rErr != nil && !os.IsNotExist(rErr) {
+				l.Warnf("Unable to remove target path %s: %s", req.GetTargetPath(), rErr.Error())
+			}
+		}
 		return nil, err
 	}
 
