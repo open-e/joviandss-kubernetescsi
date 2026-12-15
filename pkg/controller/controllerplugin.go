@@ -1320,7 +1320,17 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
 		if jcom.PluginProtocol == jcom.ISCSI {
 
 			(*context)["addrs"] = strings.Join(cp.iscsiEndpointCfg.Addrs, ",")
-			(*context)["port"] = fmt.Sprintf("%d", cp.iscsiEndpointCfg.Port)
+			port := cp.iscsiEndpointCfg.Port
+			if port == 0 {
+				// no iscsi.port in the configuration: the port of iSCSI
+				port = 3260
+			}
+			(*context)["port"] = fmt.Sprintf("%d", port)
+			fsType := req.GetVolumeCapability().GetMount().GetFsType()
+			if fsType == "" {
+				fsType = "undefined"
+			}
+			(*context)["fs_type"] = fsType
 		} else if jcom.PluginProtocol == jcom.NFS {
 			(*context)["addrs"] = strings.Join(cp.nfsEndpointCfg.Addrs, ",")
 		}
