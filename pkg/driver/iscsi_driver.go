@@ -141,14 +141,20 @@ func (d *CSIISCSiDriver) CreateVolumeFromVolume(ctx context.Context, pool string
 	isn := IntermediateSnapshotName(pool, vd, nvd)
 	snapdata := jrest.CreateSnapshotDescriptor{SnapshotName: isn}
 
-	if err := d.re.CreateSnapshot(ctx, pool, vd.VDS(), &snapdata); err != nil {
-		code := err.GetCode()
-		// We are not able to create this snapshot for some reason
-
-		// Probably it was already created
-		if code == jrest.RestErrorResourceExists {
-			d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), isn, nvd.VDS())
+	err = d.re.CreateSnapshot(ctx, pool, vd.VDS(), &snapdata)
+	if jrest.ErrCode(err) == jrest.RestErrorResourceExists {
+		// The snapshot carries the new volume's name: an earlier try of this
+		// request left it, or a person or another tool gave a snapshot that
+		// name. It is replaced, and the clone then holds the source's data as
+		// of this call. When the appliance refuses to delete it, nothing is
+		// made (question 64).
+		l.Debugf("Replacing intermediate snapshot %s of volume %s left by an earlier try", isn, vd.VDS())
+		if derr := d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), isn, nvd.VDS()); derr != nil {
+			return derr
 		}
+		err = d.re.CreateSnapshot(ctx, pool, vd.VDS(), &snapdata)
+	}
+	if err != nil {
 		return err
 	}
 
