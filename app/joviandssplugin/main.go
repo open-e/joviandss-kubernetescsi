@@ -12,20 +12,11 @@ import (
 	//"joviandss-kubernetescsi/pkg/joviandss"
 )
 
-var Version string
-
 func init() {
 	flag.Set("logtostderr", "true")
 }
 
-const (
-	defaultNetwork    = "unix"
-	defaultAddr       = "/var/lib/kubelet/plugins_registry/com.open-e.joviandss.csi/csi.sock"
-	defaultConfigPath = "/config/config.yaml"
-)
-
 var (
-	driverName      *string
 	address         string
 	netType         string
 	configPath      string

@@ -13,14 +13,11 @@ import (
 )
 
 type SnapshotDesc struct {
-	ld       LunDesc // volume that this snapshot is made from
-	name     string  // name given by user
-	sds      string  // how snapshot is named inside joviandss
-	id       string  // that is sds without idFormat
-	idFormat string
+	ld   LunDesc // volume that this snapshot is made from
+	name string  // name given by user
+	sds  string  // how snapshot is named inside joviandss
 	// This id get formed by combining vds and sds encoded in base64 and separated by underscore
-	csiID                  string // this id provided to kubernetes
-	isIntermidiateSnapshot bool   // flag that indicate that this snapshot is intermediate snapshot to another volume
+	csiID string // this id provided to kubernetes
 }
 
 func IsSDS(vds string) bool {
@@ -37,21 +34,17 @@ func NewSnapshotDescFromName(lid LunDesc, name string) *SnapshotDesc {
 	if len(name) <= 240 {
 		if allowedSymbolsRegexp.MatchString(name) && len(name) < 240 {
 			sd.sds = "sp_" + name
-			sd.idFormat = "sp"
 		} else if bname := jcom.JBase32FromStr(name); len(bname) <= 240 {
 			sd.sds = "sb_" + bname
-			sd.idFormat = "sb"
 		} else {
 			preID := []byte(name)
 			rawID := sha256.Sum256(preID)
 			sd.sds = fmt.Sprintf("ss_%X", rawID)
-			sd.idFormat = "ss"
 		}
 	} else {
 		preID := []byte(name)
 		rawID := sha256.Sum256(preID)
 		sd.sds = fmt.Sprintf("ss_%X", rawID)
-		sd.idFormat = "ss"
 	}
 	// TODO: reconsider using base64
 	sd.csiID = fmt.Sprintf("%s_%s",
@@ -73,7 +66,6 @@ func (sd *SnapshotDesc) parseSDS(sds string) error {
 	switch parts[0] {
 	// Volume name in plain form
 	case "sp":
-		sd.idFormat = "sp"
 		sd.name = strings.Join(parts[1:], "")
 	case "sb":
 		if name, err := jcom.JBase32ToStr(strings.Join(parts[1:], "")); err != nil {
@@ -81,15 +73,12 @@ func (sd *SnapshotDesc) parseSDS(sds string) error {
 		} else {
 			sd.name = name
 		}
-		sd.idFormat = "sb"
 	// Volume name, by default in sha512 hash
 	case "s":
 		sd.name = ""
-		sd.idFormat = "s"
 	// Volume name in form of sha512 hash
 	case "ss":
 		sd.name = ""
-		sd.idFormat = "ss"
 	default:
 		return status.Error(codes.InvalidArgument, fmt.Sprintf("Unable to identify type of snapshot naming %s", sds))
 	}
@@ -135,12 +124,6 @@ func NewSnapshotDescFromCSIID(csiid string) (*SnapshotDesc, error) {
 	}
 
 	sd.sds = strings.Join(csiidl[:len(csiidl)-1], "_")
-
-	// The name of the snapshot goes into a REST path: an empty one would
-	// address the collection, and "." or ".." the parent.
-	if sd.sds == "" || sd.sds == "." || sd.sds == ".." {
-		return nil, status.Errorf(codes.InvalidArgument, "Snapshot ID %s names no snapshot", csiid)
-	}
 
 	sd.parseSDS(sd.sds)
 	return &sd, nil

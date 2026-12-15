@@ -19,7 +19,6 @@ package controller
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/binary"
 
 	//"encoding/json"
@@ -49,12 +48,8 @@ import (
 )
 
 const (
-	kib    int64 = 1024
-	mib    int64 = kib * 1024
-	gib    int64 = mib * 1024
-	gib100 int64 = gib * 100
-	tib    int64 = gib * 1024
-	tib100 int64 = tib * 100
+	kib int64 = 1024
+	mib int64 = kib * 1024
 )
 
 const (
@@ -92,51 +87,18 @@ type ControllerPlugin struct {
 	l                *log.Logger
 	le               *log.Entry
 	iqnPrefix        string
-	snapReg          string
 	volumesAccess    sync.Mutex
 	volumesInProcess map[string]bool
 
 	pool string
 	d    jdrvr.CSIDriver
 
-	nfsd   jdrvr.CSIDriver
-	iscsid jdrvr.CSIDriver
-
-	re               jrest.RestEndpoint
 	iscsiEndpointCfg jcom.ISCSIEndpointCfg
 	nfsEndpointCfg   jcom.NFSEndpointCfg
 
 	// TODO: add iscsi endpoint
 	// iscsiEndpoint    []*rest.StorageInterface
-	capabilities []*csi.ControllerServiceCapability
-	vCap         []*csi.VolumeCapability
-}
-
-type origin struct {
-	Pool     string
-	Volume   string
-	Snapshot string
-}
-
-func parseOrigin(or string) (*origin, error) {
-	var out origin
-	poolAndName := strings.Split(or, "/")
-
-	if len(poolAndName) != 2 {
-		msg := fmt.Sprintf("Incorrecct origin %s", or)
-		return nil, status.Error(codes.Internal, msg)
-	}
-
-	out.Pool = poolAndName[0]
-	nameAndSnap := strings.Split(poolAndName[1], "@")
-	if len(poolAndName) != 2 {
-		msg := fmt.Sprintf("Incorrecct origin %s", or)
-		return nil, status.Error(codes.Internal, msg)
-	}
-
-	out.Volume = nameAndSnap[0]
-	out.Snapshot = nameAndSnap[1]
-	return &out, nil
+	vCap []*csi.VolumeCapability
 }
 
 // The rule for the name of an iSCSI target: lower case only, which the
@@ -218,8 +180,6 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 		return err
 	}
 
-	jrest.SetupEndpoint(&cp.re, &cfg.RestEndpointCfg, cp.le)
-
 	cp.pool = cfg.Pool
 
 	return nil
@@ -257,19 +217,6 @@ func (cp *ControllerPlugin) unlockVolume(vID string) error {
 	cp.volumesAccess.Unlock()
 
 	return err
-}
-
-func (cp *ControllerPlugin) getStandardID(name string) string {
-	l := cp.l.WithFields(log.Fields{
-		"func": "getStandardID",
-	})
-
-	// Get universal volume ID
-	preID := []byte(name)
-	rawID := sha256.Sum256(preID)
-	id := strings.ToLower(fmt.Sprintf("%X", rawID))
-	l.Tracef("For %s id is %s", name, id)
-	return id
 }
 
 func (cp *ControllerPlugin) getRandomName(l int) (s string) {

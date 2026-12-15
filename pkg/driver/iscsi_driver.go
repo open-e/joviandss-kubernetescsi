@@ -36,39 +36,6 @@ type CSIISCSiDriver struct {
 	l  *logrus.Entry
 }
 
-func (d *CSIISCSiDriver) cloneLUN(ctx context.Context, pool string, source LunDesc, clone LunDesc, snap *SnapshotDesc) jrest.RestError {
-	l := jcom.LFC(ctx)
-	l = l.WithFields(logrus.Fields{
-		"proto":   "iSCSI",
-		"func":    "cloneLUN",
-		"section": "driver",
-	})
-
-	l.Debugf("Start cloning")
-
-	var sds string
-	if snap == nil {
-		snapdata := jrest.CreateSnapshotDescriptor{SnapshotName: clone.VDS()}
-
-		if err := d.re.CreateSnapshot(ctx, pool, source.VDS(), &snapdata); err != nil {
-			code := err.GetCode()
-			if code != jrest.RestErrorResourceExists {
-				return err
-			}
-			// TODO: check if specific snapshot have clones, if it does and name of clone
-			//	is the same as name of the clone, then return error
-			//	if there are no clones snapshot have to be deleteted and recreated
-		}
-		sds = clone.VDS()
-	} else {
-		sds = snap.sds
-	}
-
-	clonedata := jrest.CloneVolumeDescriptor{Name: clone.VDS(), Snapshot: sds}
-	err := d.re.CreateClone(ctx, pool, source.VDS(), clonedata)
-	return err
-}
-
 func (d *CSIISCSiDriver) CreateVolume(ctx context.Context, pool string, nvd *VolumeDesc, requiredBytes int64, limitBytes int64) jrest.RestError {
 	var volumeSize int64
 	if limitBytes == requiredBytes {
@@ -611,10 +578,6 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 	// We want target name to be uniquee
 	tname := fmt.Sprintf("%x", sha256.Sum256([]byte(ld.VDS())))
 	iqn := fmt.Sprintf("%s:%s", iqnPrefix, tname)
-
-	if len(tname) > 255 {
-		return nil, jrest.GetError(jrest.RestErrorArgumentIncorrect, fmt.Sprintf("Resulting target name is too long %s", tname))
-	}
 
 	var ctDesc jrest.CreateTargetDescriptor
 	active := true

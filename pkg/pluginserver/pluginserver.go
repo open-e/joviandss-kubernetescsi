@@ -33,12 +33,6 @@ import (
 	jnode "github.com/open-e/joviandss-kubernetescsi/pkg/node"
 )
 
-const (
-	ControllerPluginName = "CONTROLLER_SERVICE"
-	IdentityPluginName   = "IDENTITY_SERVICE"
-	NodePluginName       = "NODE_SERVICE"
-)
-
 type PluginServer struct {
 	server   *grpc.Server
 	listener *net.Listener

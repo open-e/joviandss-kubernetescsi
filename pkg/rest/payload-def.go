@@ -378,17 +378,6 @@ type DeleteClone struct {
 const DeleteCloneRCode = 204
 
 ///////////////////////////////////////////////////////////////////////////////
-/// Promote cloned volume
-
-// PromoteClone request
-type PromoteClone struct {
-	Poolname string `json:"poolname"`
-}
-
-// PromoteCloneRCode success status code
-const PromoteCloneRCode = 200
-
-///////////////////////////////////////////////////////////////////////////////
 // Get Target
 
 type Target struct {

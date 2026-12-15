@@ -27,9 +27,5 @@ import (
 func TargetIQN(prefix string, ld LunDesc) (*string, jrest.RestError) {
 	iqn := fmt.Sprintf("%s:%x", prefix, sha256.Sum256([]byte(ld.VDS())))
 
-	if len(iqn) > 255 {
-		return nil, jrest.GetError(jrest.RestErrorArgumentIncorrect, fmt.Sprintf("Resulting target name is too long %s", iqn))
-	}
-
 	return &iqn, nil
 }

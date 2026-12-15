@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -12,10 +11,6 @@ import (
 
 	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 )
-
-type DataInstanceDesc interface {
-	CSIID() string
-}
 
 type LunDesc interface {
 	Name() string
@@ -29,28 +24,13 @@ type LunDesc interface {
 // 	id	string
 // }
 
-const MaxVolumeNameLength int = 248
-
 const allowedSymbolsPattern = `^[-\w]+$`
 
 var allowedSymbolsRegexp = regexp.MustCompile(allowedSymbolsPattern)
 
-func nameToID(name string) string {
-
-	// Replace each non-allowed symbol with its hexadecimal representation
-	transformedString := allowedSymbolsRegexp.ReplaceAllStringFunc(name, func(s string) string {
-		// Convert the non-allowed symbol to its hexadecimal representation
-		runeValue := []rune(s)[0]
-		hexRepresentation := strconv.FormatInt(int64(runeValue), 16)
-		return "_" + hexRepresentation
-	})
-	return transformedString
-}
-
 type VolumeDesc struct {
-	name     string
-	vds      string
-	idFormat string
+	name string
+	vds  string
 }
 
 func NewVolumeDescFromName(name string) (*VolumeDesc, error) {
@@ -70,21 +50,17 @@ func NewVolumeDescFromName(name string) (*VolumeDesc, error) {
 	if len(name) <= maxGeneratedName {
 		if allowedSymbolsRegexp.MatchString(name) {
 			vid.vds = "vp_" + name
-			vid.idFormat = "vp"
 		} else if bname := jcom.JBase32FromStr(name); len(bname) <= maxGeneratedName {
 			vid.vds = "vb_" + bname
-			vid.idFormat = "vb"
 		} else {
 			preID := []byte(name)
 			rawID := sha256.Sum256(preID)
 			vid.vds = fmt.Sprintf("vs_%X", rawID)
-			vid.idFormat = "vs"
 		}
 	} else {
 		preID := []byte(name)
 		rawID := sha256.Sum256(preID)
 		vid.vds = fmt.Sprintf("vs_%X", rawID)
-		vid.idFormat = "vs"
 	}
 
 	vid.name = name
@@ -124,7 +100,6 @@ func NewVolumeDescFromVDS(vds string) (*VolumeDesc, error) {
 	switch parts[0] {
 	// Volume name in plain form
 	case "vp":
-		vd.idFormat = "vp"
 		vd.name = strings.Join(parts[1:], "")
 	// Volume name in form of base52
 	case "vb":
@@ -133,15 +108,12 @@ func NewVolumeDescFromVDS(vds string) (*VolumeDesc, error) {
 		} else {
 			vd.name = name
 		}
-		vd.idFormat = "vb"
 	// Volume name, by default in sha512 hash
 	case "v":
 		vd.name = ""
-		vd.idFormat = "v"
 	// Volume name in form of sha512 hash
 	case "vs":
 		vd.name = ""
-		vd.idFormat = "vs"
 	default:
 		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("Unable to identify type of volume naming %s", vds))
 	}
