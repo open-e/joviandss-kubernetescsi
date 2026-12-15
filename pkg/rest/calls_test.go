@@ -164,8 +164,9 @@ func TestStatusThatIsNoSuccess(t *testing.T) {
 	}
 }
 
-// The request log is one Debug line for each reply: the method, the path
-// and the status. Neither the body of a request, which can hold a CHAP
+// The request log is one Debug line for each request: the method, the
+// path and the status, then the duration, the local port and the reuse of
+// its connection. Neither the body of a request, which can hold a CHAP
 // password, nor a header, which holds the REST password, reaches the log
 // at any level, whether the call succeeds or fails.
 func TestRequestLogHoldsNoSecret(t *testing.T) {
@@ -213,7 +214,7 @@ func TestRequestLogHoldsNoSecret(t *testing.T) {
 					t.Errorf("status %d: a log line holds %q: %s", reply.status, secret, line)
 				}
 			}
-			if e.Level == logrus.DebugLevel && e.Message == fmt.Sprintf("POST api/v4/pools/Pool-0/san/iscsi/targets: %d", reply.status) {
+			if e.Level == logrus.DebugLevel && strings.HasPrefix(e.Message, fmt.Sprintf("POST api/v4/pools/Pool-0/san/iscsi/targets: %d (", reply.status)) {
 				requestLines++
 			}
 		}

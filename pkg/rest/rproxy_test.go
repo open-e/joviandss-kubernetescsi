@@ -636,3 +636,34 @@ func TestMaxReplySizeSetting(t *testing.T) {
 		t.Errorf("maxreplysize -1: error %v, want one that names the setting", err)
 	}
 }
+
+// The request log line shows whether the connection was reused, and a
+// request that got no reply leaves a line too, with its error.
+func TestRequestLogLineShowsConnection(t *testing.T) {
+	app := newFakeAppliance(t)
+	sendLine := func() string {
+		var lines []string
+		for _, e := range app.log.entries {
+			if e.Level == logrus.DebugLevel && e.Data["func"] == "Send" {
+				lines = append(lines, e.Message)
+			}
+		}
+		app.log.entries = nil
+		if len(lines) != 1 {
+			t.Fatalf("%d request log lines, want 1: %q", len(lines), lines)
+		}
+		return lines[0]
+	}
+	for _, reused := range []bool{false, true} {
+		app.ep.GetPool(app.ctx, "Pool-0")
+		if line, want := sendLine(), fmt.Sprintf(", reused %t)", reused); !strings.Contains(line, ": 200 (") ||
+			!strings.Contains(line, ", local port ") || !strings.HasSuffix(line, want) {
+			t.Errorf("request log line %q, want the status, a local port and %q", line, want)
+		}
+	}
+	app.srv.Close()
+	app.ep.GetPool(app.ctx, "Pool-0")
+	if line := sendLine(); !strings.HasPrefix(line, "GET api/v4/pools/Pool-0: ") || strings.Contains(line, ": 200 (") {
+		t.Errorf("a request without a reply: log line %q, want its error", line)
+	}
+}
