@@ -22,7 +22,7 @@ endpoint:
   port: 82
   user: admin
   pass: admin
-  idletimeout: 30s
+  idletimeout: 120s
   tries: 3
   retrydelay: 1s
 nfs:

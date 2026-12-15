@@ -44,6 +44,9 @@ const (
 	defaultTries        = 3 // the first request and two more
 	defaultRetryDelay   = time.Second
 	defaultMaxReplySize = 1 << 20 // 1 MiB
+	// defaultIdleTimeout bounds one whole request. It is longer than the
+	// slowest volume delete recorded, 112 s in a pool of a hundred volumes.
+	defaultIdleTimeout = 120 * time.Second
 )
 
 // RestProxy - request client for any REST API
@@ -182,9 +185,12 @@ func SetupRestProxy(rp *RestProxy, cfg *jcom.RestEndpointCfg, l *logrus.Entry) e
 	if cfg.Prot != "" && cfg.Prot != "https" {
 		return fmt.Errorf("prot: %q is refused, the plugin uses https only", cfg.Prot)
 	}
-	timeout, err := time.ParseDuration(cfg.IdleTimeOut)
-	if err != nil {
-		return fmt.Errorf("idletimeout: %w", err)
+	var err error
+	timeout := defaultIdleTimeout
+	if cfg.IdleTimeOut != "" {
+		if timeout, err = time.ParseDuration(cfg.IdleTimeOut); err != nil {
+			return fmt.Errorf("idletimeout: %w", err)
+		}
 	}
 	retryDelay := defaultRetryDelay
 	if cfg.RetryDelay != "" {

@@ -67,7 +67,7 @@ type RestEndpointCfg struct {
 	// the appliance's own certificate, or the CA that signed it.
 	CAFile string `json:"cafile,omitempty" yaml:"cafile"`
 	// IdleTimeOut is how long the plugin waits for the reply to one request,
-	// a duration such as 30s.
+	// a duration such as 30s: 120s when it is not set.
 	IdleTimeOut string `json:"idletimeout,omitempty" yaml:"idletimeout"`
 	// Tries is how many times a GET answered 204, without data, is sent in
 	// all: 3 when it is not set, 1 for no second request.

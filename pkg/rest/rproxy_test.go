@@ -149,9 +149,9 @@ func TestDeleteAnswered204IsSentOnce(t *testing.T) {
 	}
 }
 
-// tries is 3 and retrydelay 1 s when the configuration does not set them;
-// tries 1 means no second request; a retrydelay that is not a duration is
-// refused by its name.
+// tries is 3, retrydelay 1 s and idletimeout 120 s when the configuration
+// does not set them; tries 1 means no second request; a retrydelay that is
+// not a duration is refused by its name.
 func TestTriesAndRetryDelay(t *testing.T) {
 	l, _ := testLogger()
 	cfg := jcom.RestEndpointCfg{Addrs: []string{"192.0.2.1"}, Port: 82, Prot: "https", IdleTimeOut: "30s"}
@@ -170,6 +170,21 @@ func TestTriesAndRetryDelay(t *testing.T) {
 	}
 	if rp.tries != 5 || rp.retryDelay != 250*time.Millisecond {
 		t.Errorf("tries 5 and retrydelay 250ms read as %d and %s", rp.tries, rp.retryDelay)
+	}
+
+	// a set idletimeout is kept; one not set is 120 s
+	for _, c := range []struct {
+		set  string
+		want time.Duration
+	}{{"30s", 30 * time.Second}, {"", 120 * time.Second}} {
+		cfg.IdleTimeOut = c.set
+		rp = RestProxy{}
+		if err := SetupRestProxy(&rp, &cfg, l); err != nil {
+			t.Fatalf("idletimeout %q: %v", c.set, err)
+		}
+		if got := rp.httpRestProxy.Timeout; got != c.want {
+			t.Errorf("idletimeout %q: request timeout %s, want %s", c.set, got, c.want)
+		}
 	}
 
 	cfg.RetryDelay = "soon"
@@ -310,7 +325,6 @@ func TestSetupErrorIsReturnedByEveryCall(t *testing.T) {
 		{"addrs", func(cfg *jcom.RestEndpointCfg) { cfg.Addrs = nil }},
 		{"prot", func(cfg *jcom.RestEndpointCfg) { cfg.Prot = "http" }},
 		{"idletimeout", func(cfg *jcom.RestEndpointCfg) { cfg.IdleTimeOut = "soon" }},
-		{"idletimeout", func(cfg *jcom.RestEndpointCfg) { cfg.IdleTimeOut = "" }},
 		{"retrydelay", func(cfg *jcom.RestEndpointCfg) { cfg.RetryDelay = "later" }},
 	} {
 		cfg := good
