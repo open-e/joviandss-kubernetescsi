@@ -142,6 +142,14 @@ func (s *RestEndpoint) CreateVolume(ctx context.Context, pool string, vol Create
 	return s.request(ctx, "POST", path, vol, createVolumeErrors, CodeCreated, CodeOK)
 }
 
+// SetVolumeSize sets the size of a volume, in bytes. The body holds the size
+// alone: the appliance takes one key in each such request.
+func (s *RestEndpoint) SetVolumeSize(ctx context.Context, pool string, vname string, size int64) RestError {
+	path := apiPath("/pools/%s/volumes/%s", pool, vname)
+	data := SetVolumeSizeDescriptor{Size: fmt.Sprintf("%d", size)}
+	return s.request(ctx, "PUT", path, data, setVolumeSizeErrors, CodeCreated)
+}
+
 // DeleteVolume deletes a volume. The appliance refuses the delete of a
 // volume that has snapshots or clones.
 func (s *RestEndpoint) DeleteVolume(ctx context.Context, pool string, vname string, data DeleteVolumeDescriptor) RestError {

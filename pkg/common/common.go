@@ -86,6 +86,12 @@ type ISCSIEndpointCfg struct {
 	Iqn   string   `json:"iqn,omitempty" yaml:"iqn"`
 	Addrs []string `json:"addrs,omitempty" yaml:"addrs"`
 	Port  int      `json:"port,omitempty" yaml:"port"`
+	// BlockSize is the block size of every volume the plugin makes without
+	// a source, in bytes: 65536 when it is not set. JovianDSS takes 4096,
+	// 8192, 16384, 32768, 65536, 131072, 262144, 524288 and 1048576, and
+	// the controller's setup refuses any other value. A size such as 64K
+	// fails the read of the configuration.
+	BlockSize int64 `json:"blocksize,omitempty" yaml:"blocksize"`
 }
 
 // NFSEndpointCfg is the nfs section of the configuration.

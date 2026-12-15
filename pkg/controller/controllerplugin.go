@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -54,7 +55,137 @@ const (
 
 const (
 	minSupportedVolumeSize = 16 * mib
+	// defaultVolumeSize is the size of a volume whose request requires none
+	// (question 63).
+	defaultVolumeSize = 1024 * mib
+	// maxVolumeSize, 1 EiB, is far above any pool, and keeps the rounding
+	// from overflowing.
+	maxVolumeSize = int64(1 << 60)
+	// defaultBlockSize is the block size when the setting blocksize is not
+	// set, and the one the NFS build rounds to (question 105).
+	defaultBlockSize = 64 * kib
 )
+
+// blockSizes are the values of the setting blocksize that JovianDSS takes.
+var blockSizes = []int64{4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576}
+
+// checkBlockSize reads the setting blocksize of the iscsi section once, at
+// setup: 64 KiB when it is not set, and an error that names the key and the
+// values JovianDSS takes for any other value (question 105).
+func checkBlockSize(bs int64) (int64, error) {
+	if bs == 0 {
+		return defaultBlockSize, nil
+	}
+	if !slices.Contains(blockSizes, bs) {
+		return 0, status.Errorf(codes.InvalidArgument,
+			"iscsi.blocksize: %d is refused: JovianDSS takes a block size of %v bytes", bs, blockSizes)
+	}
+	return bs, nil
+}
+
+// capacityBounds reads the capacity range of a request. A bound below 0
+// reads as no bound: CSI says that neither "MUST" be negative, and no CO
+// sends one.
+func capacityBounds(capr *csi.CapacityRange) (required, limit int64) {
+	return max(capr.GetRequiredBytes(), 0), max(capr.GetLimitBytes(), 0)
+}
+
+// rangeRefused answers OutOfRange to a range that no volume meets, made
+// with a source or without: a required size above the limit, or above
+// maxVolumeSize.
+func rangeRefused(capr *csi.CapacityRange) error {
+	required, limit := capacityBounds(capr)
+	if limit > 0 && required > limit {
+		return status.Errorf(codes.OutOfRange, "Required size %d is above the limit %d", required, limit)
+	}
+	if required > maxVolumeSize {
+		return status.Errorf(codes.OutOfRange, "Required size %d is above the largest size %d the plugin makes", required, maxVolumeSize)
+	}
+	return nil
+}
+
+// wholeBlocks rounds size up to whole blocks of block bytes. When that
+// passes the limit, it takes the largest whole block within the limit, and
+// answers OutOfRange when that is below floor. JovianDSS rounds the size of
+// a zvol down to whole blocks, and the provisioner deletes a volume smaller
+// than its claim and tries again, so a claim in decimal units, such as 1G,
+// gets a volume no smaller (questions 98 and 105).
+func wholeBlocks(size, floor, limit, block int64) (int64, error) {
+	if block <= 0 {
+		block = defaultBlockSize
+	}
+	size = (size + block - 1) / block * block
+	if limit > 0 && size > limit {
+		size = limit / block * block
+		if size < floor {
+			return 0, status.Errorf(codes.OutOfRange, "No size of whole blocks of %d bytes lies between the required %d bytes and the limit %d", block, floor, limit)
+		}
+	}
+	return size, nil
+}
+
+// volumeSize chooses the size of a volume made without a source, in the one
+// place where it is chosen, from the capacity range of its request, in
+// whole blocks of block bytes, the configured block size.
+func volumeSize(capr *csi.CapacityRange, block int64) (int64, error) {
+	if err := rangeRefused(capr); err != nil {
+		return 0, err
+	}
+	required, limit := capacityBounds(capr)
+	if limit > 0 && limit < minSupportedVolumeSize {
+		return 0, status.Errorf(codes.OutOfRange, "Volume size must be at least %d bytes, and the limit is %d", minSupportedVolumeSize, limit)
+	}
+	var size int64
+	switch {
+	case required > 0:
+		size = max(required, minSupportedVolumeSize)
+	case limit > 0:
+		size = min(defaultVolumeSize, limit)
+	default:
+		size = defaultVolumeSize
+	}
+	return wholeBlocks(size, max(required, minSupportedVolumeSize), limit, block)
+}
+
+// growthGuaranteed tells whether the build can give a volume made from a
+// source more than the source holds. The NFS build sets a quota. The iSCSI
+// build would grow the zvol, and only the node can grow its file system:
+// the node grows writable ext4 alone, and the controller reads no file
+// system of the source, so it cannot be sure of it, even for a capability
+// that names ext4 (question 175).
+func growthGuaranteed() bool {
+	return jcom.PluginProtocol == jcom.NFS
+}
+
+// sourceFits checks the capacity range of a volume made from a source that
+// holds srcSize bytes, before any write: the refusals of rangeRefused hold
+// for a source too, a limit below srcSize answers OutOfRange, and so does a
+// required size above it that the build cannot be sure to grow to
+// (question 175). It answers the size to grow to, 0 when
+// the volume keeps the source's size; block gives the block size of the
+// source, which a clone keeps, and is called only for a grow.
+func sourceFits(srcSize int64, capr *csi.CapacityRange, block func() (int64, error)) (int64, error) {
+	if err := rangeRefused(capr); err != nil {
+		return 0, err
+	}
+	required, limit := capacityBounds(capr)
+	if limit > 0 && srcSize > limit {
+		return 0, status.Errorf(codes.OutOfRange, "The source holds %d bytes, more than the limit %d", srcSize, limit)
+	}
+	if required <= srcSize {
+		return 0, nil
+	}
+	if !growthGuaranteed() {
+		return 0, status.Errorf(codes.OutOfRange,
+			"The source holds %d bytes, less than the required %d, and the plugin cannot be sure that the file system grows", srcSize, required)
+	}
+	bs, err := block()
+	if err != nil {
+		return 0, err
+	}
+	// a grow rounds to whole blocks of the source's own block size
+	return wholeBlocks(required, required, limit, bs)
+}
 
 var supportedControllerCapabilities = []csi.ControllerServiceCapability_RPC_Type{
 	csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
@@ -87,6 +218,10 @@ type ControllerPlugin struct {
 
 	pool string
 	d    jdrvr.CSIDriver
+	// blockSize is the size in bytes to whole blocks of which a volume made
+	// without a source is rounded: the setting blocksize of the iscsi
+	// section, and 64 KiB in the NFS build (question 105)
+	blockSize int64
 
 	iscsiEndpointCfg jcom.ISCSIEndpointCfg
 	nfsEndpointCfg   jcom.NFSEndpointCfg
@@ -141,8 +276,14 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 	if jcom.PluginProtocol == jcom.ISCSI {
 		if cfg.ISCSIEndpointCfg != nil {
 			// TODO: check what ip address nfs plugin takes
+			// the driver sends the block size with every volume create, so
+			// the key is read, given its default and checked before the
+			// driver is made
+			if cp.blockSize, err = checkBlockSize(cfg.ISCSIEndpointCfg.BlockSize); err != nil {
+				return err
+			}
 			cp.le.Debug("Setting driver iSCSI")
-			if cp.d, err = jdrvr.NewJovianDSSCSIISCSiDriver(&cfg.RestEndpointCfg, cp.le); err != nil {
+			if cp.d, err = jdrvr.NewJovianDSSCSIISCSiDriver(&cfg.RestEndpointCfg, cp.blockSize, cp.le); err != nil {
 				return err
 			}
 
@@ -166,6 +307,8 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 			// TODO: check what ip address nfs plugin takes
 
 			cp.nfsEndpointCfg = *cfg.NFSEndpointCfg
+			// the NFS build has no block size, and rounds to 64 KiB
+			cp.blockSize = defaultBlockSize
 			cp.le.Debug("Setting driver NFS")
 			if cp.d, err = jdrvr.NewJovianDSSCSINFSDriver(&cfg.RestEndpointCfg, cp.le); err != nil {
 				return err
@@ -316,18 +459,21 @@ func idRefused(what, id string, st jcom.IDState) error {
 
 // sourceIDRefused reads the ID of a new volume's source, before any request
 // goes to the appliance. A source that the plugin cannot have made does not
-// exist: NotFound.
+// exist: NotFound. A source of neither type is one the plugin makes no
+// volume from: InvalidArgument (question 130).
 func sourceIDRefused(src *csi.VolumeContentSource) error {
 	var what, id string
 	var st jcom.IDState
-	if s := src.GetSnapshot(); s != nil {
+	if src == nil {
+		return nil
+	} else if s := src.GetSnapshot(); s != nil {
 		what, id = "Source snapshot ID", s.GetSnapshotId()
 		_, st = jdrvr.NewSnapshotDescFromCSIID(id)
 	} else if v := src.GetVolume(); v != nil {
 		what, id = "Source volume ID", v.GetVolumeId()
 		_, st = jdrvr.NewVolumeDescFromCSIID(id)
 	} else {
-		return nil
+		return status.Error(codes.InvalidArgument, "Volume content source names neither a snapshot nor a volume")
 	}
 	if st == jcom.IDNotOurs {
 		return status.Errorf(codes.NotFound, "%s %q not found: the plugin gives no such ID", what, id)
@@ -335,7 +481,13 @@ func sourceIDRefused(src *csi.VolumeContentSource) error {
 	return idRefused(what, id, st)
 }
 
-func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.VolumeDesc, capr *csi.CapacityRange, vSource *csi.VolumeContentSource) (volumeSize int64, csierr error) {
+// createNewVolume makes the volume nvd: of size bytes, chosen by
+// volumeSize, or from its source, whose size it starts with. A volume made
+// from a source grows when the request requires more than the source holds
+// and the build can be sure of the grow (sourceFits); every refusal comes
+// before the first write. It returns the size the appliance holds for the
+// new volume, read back after the create.
+func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.VolumeDesc, size int64, capr *csi.CapacityRange, vSource *csi.VolumeContentSource) (int64, error) {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(log.Fields{
 		"func":    "createNewVolume",
@@ -343,57 +495,85 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 	})
 
 	var err jrest.RestError = nil
+	var grow int64 // the size a volume made from a source grows to, or 0
 	if vSource != nil {
 		l.Debugf("Creating volume from source %+v", vSource)
+		// the refusals of a range hold for a source too, before any request
+		if rerr := rangeRefused(capr); rerr != nil {
+			return 0, rerr
+		}
 		if srcSnapshot := vSource.GetSnapshot(); srcSnapshot != nil {
 			// Snapshot
 			sourceSnapshotID := srcSnapshot.GetSnapshotId()
 			sd, st := jdrvr.NewSnapshotDescFromCSIID(sourceSnapshotID)
-			if st == jcom.IDOK {
-				// the ID names no volume: the search of the pool finds it.
-				// The pool's list shows a new snapshot a moment after its
-				// create, so a search that finds nothing is sent again.
-				fsd, ferr := cp.snapshotByID(ctx, sd.SDS(), jdrvr.SnapshotTries)
-				if ferr != nil {
-					return 0, ferr
-				}
-				if fsd == nil {
-					return 0, status.Errorf(codes.NotFound, "Snapshot %s not found", sourceSnapshotID)
-				}
-				sd = fsd
-				l.Debugf("Creating volume %s from snapshot %s", nvd.Name(), sd.Name())
-				err = cp.d.CreateVolumeFromSnapshot(ctx, cp.pool, sd, nvd)
-			} else {
+			if st != jcom.IDOK {
 				return 0, status.Error(codes.InvalidArgument, fmt.Sprintf("Unable to identify snapshot source %s", sourceSnapshotID))
 			}
-
+			// the ID names no volume: the search of the pool finds it.
+			// The pool's list shows a new snapshot a moment after its
+			// create, so a search that finds nothing is sent again.
+			fsd, ferr := cp.snapshotByID(ctx, sd.SDS(), jdrvr.SnapshotTries)
+			if ferr != nil {
+				return 0, ferr
+			}
+			if fsd == nil {
+				return 0, status.Errorf(codes.NotFound, "Snapshot %s not found", sourceSnapshotID)
+			}
+			sd = fsd
+			// the size of the snapshot, read once the search has given it
+			// its volume
+			var snap *jdrvr.GeneralSnapshot
+			if snap, err = cp.d.GetSnapshot(ctx, cp.pool, sd.GetVD(), sd); err == nil {
+				if snap == nil {
+					return 0, status.Errorf(codes.Internal, "No data of snapshot %s", sd.Name())
+				}
+				// A snapshot has no volblocksize: the block size of a grow
+				// is that of the snapshot's volume.
+				block := func() (int64, error) {
+					vd := jdrvr.NewVolumeDescOfName(sd.GetVD().VDS())
+					v, verr := cp.d.GetVolume(ctx, cp.pool, vd)
+					if verr != nil {
+						return 0, status.Errorf(codes.Internal, "Unable to read the block size of volume %s: %s", vd.Name(), verr.Error())
+					}
+					if v == nil {
+						return 0, status.Errorf(codes.Internal, "No data of volume %s", vd.Name())
+					}
+					return v.BlockSize, nil
+				}
+				var ferr error
+				if grow, ferr = sourceFits(snap.GetSize(), capr, block); ferr != nil {
+					return 0, ferr
+				}
+				l.Debugf("Creating volume %s from snapshot %s", nvd.Name(), sd.Name())
+				err = cp.d.CreateVolumeFromSnapshot(ctx, cp.pool, sd, nvd)
+			}
 		} else if srcVolume := vSource.GetVolume(); srcVolume != nil {
 			// Volume
 			sourceVolumeID := srcVolume.GetVolumeId()
-			// Check if volume exists
 			vd, st := jdrvr.NewVolumeDescFromCSIID(sourceVolumeID)
-			if st == jcom.IDOK {
-				l.Debugf("Creating volume %s from volume %s", nvd.Name(), vd.Name())
-				err = cp.d.CreateVolumeFromVolume(ctx, cp.pool, vd, nvd)
-			} else {
+			if st != jcom.IDOK {
 				return 0, status.Error(codes.InvalidArgument, fmt.Sprintf("Unable to identify volume source %s", sourceVolumeID))
 			}
-
+			// Check if volume exists, and read its size
+			var src *jdrvr.GeneralVolume
+			if src, err = cp.d.GetVolume(ctx, cp.pool, vd); err == nil {
+				if src == nil {
+					return 0, status.Errorf(codes.Internal, "No data of volume %s", vd.Name())
+				}
+				block := func() (int64, error) { return src.BlockSize, nil }
+				var ferr error
+				if grow, ferr = sourceFits(src.GetSize(), capr, block); ferr != nil {
+					return 0, ferr
+				}
+				l.Debugf("Creating volume %s from volume %s", nvd.Name(), vd.Name())
+				err = cp.d.CreateVolumeFromVolume(ctx, cp.pool, vd, nvd)
+			}
 		} else {
-			return 0, status.Errorf(codes.Unimplemented, "Unable to create volume from other sources")
+			return 0, status.Error(codes.InvalidArgument, "Volume content source names neither a snapshot nor a volume")
 		}
 	} else {
-		l.Debugf("required bytes %d, limit bytes %d", capr.GetRequiredBytes(), capr.GetLimitBytes())
-
-		if capr.GetLimitBytes() == capr.GetRequiredBytes() {
-			volumeSize = capr.GetLimitBytes()
-		} else if capr.GetRequiredBytes() < minSupportedVolumeSize {
-			volumeSize = minSupportedVolumeSize
-		} else {
-			volumeSize = capr.GetRequiredBytes()
-		}
-
-		err = cp.d.CreateVolume(ctx, cp.pool, nvd, capr.GetRequiredBytes(), capr.GetLimitBytes())
+		l.Debugf("size %d, limit bytes %d", size, capr.GetLimitBytes())
+		err = cp.d.CreateVolume(ctx, cp.pool, nvd, size, capr.GetLimitBytes())
 	}
 
 	switch jrest.ErrCode(err) {
@@ -410,10 +590,38 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 		return 0, status.Error(codes.ResourceExhausted, emsg)
 	case jrest.RestErrorOk:
 		l.Debugf("Volume %s created", nvd.Name())
-		return volumeSize, nil
 	default:
 		return 0, status.Error(codes.Internal, err.Error())
 	}
+
+	// A volume made from a source grows to the required size, in whole
+	// blocks of its source's block size (questions 66 and 105). When the
+	// grow fails, the volume this call made goes, so that a retry starts
+	// from nothing, and the call answers the error of the grow (question
+	// 74).
+	if grow > 0 {
+		if rerr := cp.d.ResizeVolume(ctx, cp.pool, nvd, grow); rerr != nil {
+			if derr := cp.d.DeleteVolume(ctx, cp.pool, nvd); derr != nil {
+				l.Warnf("Unable to delete volume %s that failed to grow: %s", nvd.Name(), derr.Error())
+			}
+			return 0, status.Errorf(codes.Internal, "Unable to grow volume %s to %d bytes: %s", nvd.Name(), grow, rerr.Error())
+		}
+	}
+
+	return cp.heldSize(ctx, nvd)
+}
+
+// heldSize reads the size that the appliance holds for the volume vd, which
+// every reply that names a volume answers.
+func (cp *ControllerPlugin) heldSize(ctx context.Context, vd *jdrvr.VolumeDesc) (int64, error) {
+	v, rerr := cp.d.GetVolume(ctx, cp.pool, vd)
+	if rerr != nil {
+		return 0, status.Errorf(codes.Internal, "Unable to read the size of volume %s: %s", vd.Name(), rerr.Error())
+	}
+	if v == nil {
+		return 0, status.Errorf(codes.Internal, "No data of volume %s", vd.Name())
+	}
+	return v.GetSize(), nil
 }
 
 // snapshotByID finds the snapshot whose ID is id in the pool, with up to
@@ -438,6 +646,13 @@ func (cp *ControllerPlugin) snapshotByID(ctx context.Context, id string, tries i
 // if volume does not exists it fails with NOT_FOUND
 // if the volume cannot be read for any other reason it fails with INTERNAL
 // if volume do exists and fit requirmnets it will return csi volume struct and nil as error
+//
+// It compares the source before the size. A volume made from the source
+// the request names, and smaller than the required size, grows as a first
+// call grows one, when the build can be sure of the grow; otherwise the
+// call answers OutOfRange, and the volume and its source stay (questions
+// 99 and 175). It runs before any refusal of the range, so that a retry
+// after a change of blocksize answers as its first call did.
 func (cp *ControllerPlugin) VolumeComply(ctx context.Context, vd *jdrvr.VolumeDesc, caprage *csi.CapacityRange, source *csi.VolumeContentSource) (*int64, error) {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(log.Fields{
@@ -466,18 +681,11 @@ func (cp *ControllerPlugin) VolumeComply(ctx context.Context, vd *jdrvr.VolumeDe
 
 	s := vdata.GetSize()
 
-	if caprage != nil {
-		if minSize := caprage.GetRequiredBytes(); minSize > 0 && minSize > vdata.GetSize() {
-			return nil, status.Errorf(codes.AlreadyExists, "Existing volume %s have size %d that is less then minimal requested limit %d", vd.Name(), caprage.GetRequiredBytes(), minSize)
-		}
-
-		if maxSize := caprage.GetLimitBytes(); maxSize > 0 && maxSize < vdata.GetSize() {
-			return nil, status.Errorf(codes.AlreadyExists, "Existing volume %s have size %d that is more then upper limit %d", vd.Name(), caprage.GetRequiredBytes(), maxSize)
-		}
-	}
-
 	if source != nil {
 
+		// A volume made from a volume has its own intermediate snapshot of
+		// that volume as its origin. A volume made from a snapshot of the
+		// source volume is not made from that volume.
 		if sv := source.GetVolume(); sv != nil {
 			if ov := vdata.OriginVolume(); ov != sv.GetVolumeId() {
 				if len(ov) == 0 && len(sv.GetVolumeId()) > 0 {
@@ -485,8 +693,14 @@ func (cp *ControllerPlugin) VolumeComply(ctx context.Context, vd *jdrvr.VolumeDe
 				}
 				return nil, status.Errorf(codes.AlreadyExists, "Existing volume %s is derived from volume %s that is different from requested volume %s", vd.Name(), vdata.OriginVolume(), sv.GetVolumeId())
 			}
+			if !jdrvr.IsIntermediateSnapshotOf(vdata.OriginSnapshot(), vd) {
+				return nil, status.Errorf(codes.AlreadyExists, "Existing volume %s is made from snapshot %s of volume %s, not cloned from that volume", vd.Name(), vdata.OriginSnapshot(), sv.GetVolumeId())
+			}
 		}
 
+		// VolumeComply reads the origin's two names as names of the plugin:
+		// a volume made from a snapshot that the plugin did not name
+		// answers AlreadyExists (question 117).
 		if sv := source.GetSnapshot(); sv != nil {
 			if vol, err := jdrvr.NewVolumeDescFromVDS(vdata.OriginVolume()); err != nil {
 				return nil, status.Errorf(codes.AlreadyExists, "Volume %s exists, but driver is not able to identify correctly its origin %s", vd.Name(), vdata.OriginVolume())
@@ -499,6 +713,34 @@ func (cp *ControllerPlugin) VolumeComply(ctx context.Context, vd *jdrvr.VolumeDe
 					}
 				}
 			}
+		}
+
+		// a volume made from the requested source and smaller than the
+		// required size grows as a first call grows one, to whole blocks
+		// of the volume's own block size, or answers OutOfRange
+		if required, _ := capacityBounds(caprage); required > s {
+			block := func() (int64, error) { return vdata.BlockSize, nil }
+			grow, err := sourceFits(s, caprage, block)
+			if err != nil {
+				return nil, err
+			}
+			l.Debugf("Volume %s holds %d bytes: it grows to %d", vd.Name(), s, grow)
+			if rerr := cp.d.ResizeVolume(ctx, cp.pool, vd, grow); rerr != nil {
+				return nil, status.Errorf(codes.Internal, "Unable to grow volume %s to %d bytes: %s", vd.Name(), grow, rerr.Error())
+			}
+			if s, err = cp.heldSize(ctx, vd); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if caprage != nil {
+		if minSize := caprage.GetRequiredBytes(); minSize > 0 && minSize > s {
+			return nil, status.Errorf(codes.AlreadyExists, "Existing volume %s have size %d that is less then minimal requested limit %d", vd.Name(), s, minSize)
+		}
+
+		if maxSize := caprage.GetLimitBytes(); maxSize > 0 && maxSize < s {
+			return nil, status.Errorf(codes.AlreadyExists, "Existing volume %s have size %d that is more then upper limit %d", vd.Name(), s, maxSize)
 		}
 	}
 
@@ -518,10 +760,12 @@ func (cp *ControllerPlugin) CreateVolume(ctx context.Context, req *csi.CreateVol
 
 	l.Debugf("Receiver create volume request with context %+v", ctx)
 	var err error
+	// Both replies name the source of the request, which VolumeComply checks
+	// for a volume that exists, and the size the appliance holds.
 	out := csi.CreateVolumeResponse{
 		Volume: &csi.Volume{
-			CapacityBytes: req.GetCapacityRange().GetRequiredBytes(),
 			VolumeContext: req.GetParameters(),
+			ContentSource: req.GetVolumeContentSource(),
 		},
 	}
 
@@ -556,21 +800,13 @@ func (cp *ControllerPlugin) CreateVolume(ctx context.Context, req *csi.CreateVol
 		return nil, err
 	}
 
-	// volumeSize := req.GetCapacityRange().GetRequiredBytes()
-	maxVSize := req.GetCapacityRange().GetLimitBytes()
-
-	if maxVSize > 0 {
-		if maxVSize < minSupportedVolumeSize {
-			return nil, status.Error(codes.OutOfRange, fmt.Sprintf("Volume size must be at least %d bytes", minSupportedVolumeSize))
-		}
-	}
-
 	l.Debugf("Create volume capability check done")
 
-	// Check if volume exists and comply with requirments
+	// Check if volume exists and comply with requirments. A volume that
+	// exists is compared before any refusal of the range.
 	vsize, err := cp.VolumeComply(ctx, nvid, req.GetCapacityRange(), req.GetVolumeContentSource())
 	switch status.Code(err) {
-	case codes.AlreadyExists:
+	case codes.AlreadyExists, codes.OutOfRange:
 		return nil, err
 	case codes.OK:
 		l.Debugf("Volume %s already exist and comply with requirmnets", nvid.Name())
@@ -583,7 +819,17 @@ func (cp *ControllerPlugin) CreateVolume(ctx context.Context, req *csi.CreateVol
 		return nil, status.Error(codes.Unknown, fmt.Sprintf("Unable to identify if volume exists or not: %s", err.Error()))
 	}
 
-	if vSize, err := cp.createNewVolume(ctx, nvid, req.GetCapacityRange(), req.GetVolumeContentSource()); err != nil {
+	// The size of a volume made without a source is chosen here, in whole
+	// blocks of the configured block size; a volume made from a source
+	// starts with its source's size, and createNewVolume checks its range.
+	var size int64
+	if req.GetVolumeContentSource() == nil {
+		if size, err = volumeSize(req.GetCapacityRange(), cp.blockSize); err != nil {
+			return nil, err
+		}
+	}
+
+	if vSize, err := cp.createNewVolume(ctx, nvid, size, req.GetCapacityRange(), req.GetVolumeContentSource()); err != nil {
 		return nil, err
 	} else {
 		out.Volume.VolumeId = nvid.VDS()

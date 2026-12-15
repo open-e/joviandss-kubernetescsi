@@ -34,24 +34,32 @@ import (
 type CSIISCSiDriver struct {
 	re jrest.RestEndpoint
 	l  *logrus.Entry
+	// blockSize is the setting blocksize of the iscsi section, sent with
+	// every volume create (question 105)
+	blockSize int64
 }
 
+// CreateVolume makes a zvol of requiredBytes, which the controller chose
+// in whole blocks, with the configured block size; limitBytes is not read.
 func (d *CSIISCSiDriver) CreateVolume(ctx context.Context, pool string, nvd *VolumeDesc, requiredBytes int64, limitBytes int64) jrest.RestError {
-	var volumeSize int64
-	if limitBytes == requiredBytes {
-		volumeSize = limitBytes
-	} else if requiredBytes < minSupportedVolumeSize {
-		volumeSize = minSupportedVolumeSize
-	} else {
-		volumeSize = requiredBytes
-	}
-
 	vd := jrest.CreateVolumeDescriptor{
 		Name: nvd.VDS(),
-		Size: fmt.Sprintf("%d", volumeSize),
+		Size: fmt.Sprintf("%d", requiredBytes),
+	}
+	// JovianDSS refuses a blocksize of 0, and takes its own default
+	// without one
+	if d.blockSize > 0 {
+		bs := d.blockSize
+		vd.Blocksize = &bs
 	}
 
 	return d.re.CreateVolume(ctx, pool, vd)
+}
+
+// ResizeVolume sets the size of the zvol. A thin zvol stays thin, and the
+// reservation of a thick one grows with it.
+func (d *CSIISCSiDriver) ResizeVolume(ctx context.Context, pool string, vd *VolumeDesc, size int64) jrest.RestError {
+	return d.re.SetVolumeSize(ctx, pool, vd.VDS(), size)
 }
 
 func (d *CSIISCSiDriver) CreateVolumeFromSnapshot(ctx context.Context, pool string, sd *SnapshotDesc, nvd *VolumeDesc) jrest.RestError {
@@ -401,8 +409,12 @@ func (d *CSIISCSiDriver) volumeSnapshots(ctx context.Context, pool string, vd *V
 	return snaps, nil
 }
 
-func NewJovianDSSCSIISCSiDriver(cfg *jcom.RestEndpointCfg, l *logrus.Entry) (d CSIDriver, err error) {
+// NewJovianDSSCSIISCSiDriver makes the iSCSI driver. blockSize is the setting
+// blocksize of the iscsi section, which the controller's setup has checked,
+// and which the driver sends with every volume create.
+func NewJovianDSSCSIISCSiDriver(cfg *jcom.RestEndpointCfg, blockSize int64, l *logrus.Entry) (d CSIDriver, err error) {
 	var drvr CSIISCSiDriver
+	drvr.blockSize = blockSize
 	// a REST client that cannot be set up fails the start
 	if err = jrest.SetupEndpoint(&drvr.re, cfg, l); err != nil {
 		return nil, err
@@ -432,6 +444,12 @@ func (d *CSIISCSiDriver) GetVolume(ctx context.Context, pool string, vd *VolumeD
 			Size:      v.GetSize(),
 			OVolume:   v.OriginVolume(),
 			OSnapshot: v.OriginSnapshot(),
+			BlockSize: v.GetBlockSize(),
+		}
+		// A volume that does not give its block size grows in whole MiB,
+		// which every block size that JovianDSS takes divides.
+		if gv.BlockSize <= 0 {
+			gv.BlockSize = unknownBlockSize
 		}
 		return &gv, nil
 	}

@@ -617,6 +617,13 @@ var createVolumeErrors = []errorEntry{
 	notInSpecResourceExistsErrno100,
 }
 
+// SetVolumeSize, PUT pools/<poolname>/volumes/<volumename>, with the size
+// alone. Only a grow was recorded, and the plugin sends no other.
+var setVolumeSizeErrors = []errorEntry{
+	kindZfsResourceError1ZfsResourceNotFoundInThis_3b952d.means(RestErrorResourceDNE), // the volume is missing, as for its GET
+	kindValidationError_6317af.means(RestErrorFailureUnknown),
+}
+
 // DeleteVolume, DELETE pools/<poolname>/volumes/<volumename>.
 var deleteVolumeErrors = []errorEntry{
 	kindUnicodeDecodeErrorUtfCodecCanTDecodeByte.means(RestErrorFailureUnknown),
@@ -849,6 +856,15 @@ var createNASVolumeErrors = []errorEntry{
 	notInSpecResourceExistsErrno100,
 }
 
+// SetNASVolumeQuota, PUT pools/<poolname>/nas-volumes/<datasetname>, with the
+// quota alone. The refusals of a quota (errno 1000 for a suffix or 0, errno
+// 80 below the used space) have no kind in the catalogue yet: each reads as
+// FailureUnknown, the code of an error not in the table.
+var setNASVolumeQuotaErrors = []errorEntry{
+	kindZfsResourceError1ZfsResourceNotFoundInThis_3b952d.means(RestErrorResourceDNE), // the volume is missing, as for its GET
+	kindValidationError_6317af.means(RestErrorFailureUnknown),
+}
+
 // DeleteNASVolume, DELETE pools/<poolname>/nas-volumes/<datasetname>.
 var deleteNASVolumeErrors = []errorEntry{
 	kindUnicodeDecodeErrorUtfCodecCanTDecodeByte.means(RestErrorFailureUnknown),
@@ -1021,6 +1037,7 @@ var errorCatalogue = map[string][]errorEntry{
 	"GetPool":                      getPoolErrors,
 	"GetVolume":                    getVolumeErrors,
 	"CreateVolume":                 createVolumeErrors,
+	"SetVolumeSize":                setVolumeSizeErrors,
 	"DeleteVolume":                 deleteVolumeErrors,
 	"GetVolumesEntries":            getVolumesEntriesErrors,
 	"GetVolumeSnapshot":            getVolumeSnapshotErrors,
@@ -1038,6 +1055,7 @@ var errorCatalogue = map[string][]errorEntry{
 	"DettachVolumeFromTarget":      dettachVolumeFromTargetErrors,
 	"GetNASVolume":                 getNASVolumeErrors,
 	"CreateNASVolume":              createNASVolumeErrors,
+	"SetNASVolumeQuota":            setNASVolumeQuotaErrors,
 	"DeleteNASVolume":              deleteNASVolumeErrors,
 	"GetNASVolumesEntries":         getNASVolumesEntriesErrors,
 	"GetNASVolumeSnapshotsEntries": getNASVolumeSnapshotsEntriesErrors,

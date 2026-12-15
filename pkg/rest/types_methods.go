@@ -238,6 +238,22 @@ func (v *ResourceVolume) GetSize() int64 {
 	return v.size
 }
 
+// GetBlockSize returns the volblocksize of the volume in bytes, sent as a
+// string of digits such as "65536", and 0 when the reply does not give it
+// or it does not convert. The key is optional, outside checkRequired, so
+// that a volume without it still lists.
+func (v *ResourceVolume) GetBlockSize() int64 {
+	var s string
+	if len(v.Volblocksize) == 0 || json.Unmarshal(v.Volblocksize, &s) != nil {
+		return 0
+	}
+	n, err := parseNumber("volblocksize", s)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // OriginVolume returns the volume a clone was made from, and "" for a volume
 // that is not a clone.
 func (v *ResourceVolume) OriginVolume() string {

@@ -121,6 +121,11 @@ func (d *CSINFSDriver) CreateVolume(ctx context.Context, pool string, nvd *Volum
 	return d.createShare(ctx, pool, name)
 }
 
+// ResizeVolume sets the quota of the NAS volume, as CreateVolume sets it.
+func (d *CSINFSDriver) ResizeVolume(ctx context.Context, pool string, vd *VolumeDesc, size int64) jrest.RestError {
+	return d.re.SetNASVolumeQuota(ctx, pool, vd.VDS(), size)
+}
+
 // createShare makes the NFS share of the NAS volume name, with the path
 // <pool>/<name>/<name>. When the appliance answers that a share of that
 // name exists, the share is read, and it is taken as this volume's own only

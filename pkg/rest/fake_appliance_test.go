@@ -150,6 +150,7 @@ func (app *fakeAppliance) calls() map[string]func() RestError {
 		"CreateVolume": func() RestError {
 			return ep.CreateVolume(ctx, "Pool-0", CreateVolumeDescriptor{Name: "v", Size: "1073741824"})
 		},
+		"SetVolumeSize":     func() RestError { return ep.SetVolumeSize(ctx, "Pool-0", "v", 2147483648) },
 		"DeleteVolume":      func() RestError { return ep.DeleteVolume(ctx, "Pool-0", "v", DeleteVolumeDescriptor{}) },
 		"GetVolumesEntries": func() RestError { _, e := ep.GetVolumesEntries(ctx, "Pool-0", 3, 100); return e },
 		"GetVolumeSnapshot": func() RestError { _, e := ep.GetVolumeSnapshot(ctx, "Pool-0", "v", "s"); return e },
@@ -184,6 +185,7 @@ func (app *fakeAppliance) calls() map[string]func() RestError {
 		},
 		"GetNASVolume":         func() RestError { _, e := ep.GetNASVolume(ctx, "Pool-0", "d"); return e },
 		"CreateNASVolume":      func() RestError { return ep.CreateNASVolume(ctx, "Pool-0", &CreateNASVolumeDescriptor{Name: "d"}) },
+		"SetNASVolumeQuota":    func() RestError { return ep.SetNASVolumeQuota(ctx, "Pool-0", "d", 2147483648) },
 		"DeleteNASVolume":      func() RestError { return ep.DeleteNASVolume(ctx, "Pool-0", "d") },
 		"GetNASVolumesEntries": func() RestError { _, e := ep.GetNASVolumesEntries(ctx, "Pool-0", 3, 100); return e },
 		"GetNASVolumeSnapshotsEntries": func() RestError {
