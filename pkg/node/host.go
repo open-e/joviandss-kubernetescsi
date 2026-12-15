@@ -91,8 +91,9 @@ func waitForPathToExistInternal(devicePath *string, maxRetries int, deviceTransp
 }
 
 // waitWithoutDeadline bounds the waits of a stage that carries no deadline:
-// the --timeout the manifests give the attacher.
-const waitWithoutDeadline = 60 * time.Second
+// the --timeout the manifests give the attacher. The node's tests shorten
+// it.
+var waitWithoutDeadline = 60 * time.Second
 
 // waitContext gives the context that bounds the waits of a stage: the call's
 // own, or one of 60 seconds when the call carries no deadline. Its error is

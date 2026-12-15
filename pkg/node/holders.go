@@ -37,6 +37,15 @@ import (
 
 var hostProc = "/host/proc"
 
+// unmountPause is the second between two refused unmounts of an unstage, and
+// unmountTimeout the second that its umount has before the unstage looks at
+// the stack again and forces it (question 124). The node's tests shorten
+// them.
+var (
+	unmountPause   = time.Second
+	unmountTimeout = time.Second
+)
+
 // iscsiUnstage is NodeUnstageVolume of the iSCSI build. The mounts of the
 // volume come off its staging path, the owner of each checked before its
 // unmount, and then the node logs out of the volume's target and deletes its
@@ -101,7 +110,7 @@ func (np *NodePlugin) nfsUnstage(ctx context.Context, path string) error {
 			return status.Errorf(codes.Internal, "Staging path %s: the mount of %s stayed after %d refused unmounts: %s",
 				path, top.Source, refusals, last)
 		}
-		if err := withCall(ctx, np.mounter).UnmountWithForce(path, time.Second); err != nil {
+		if err := withCall(ctx, np.mounter).UnmountWithForce(path, unmountTimeout); err != nil {
 			refusals++
 			last = refusedUnmount(ctx, l, path, top, refusals, attempts, err)
 			continue
@@ -130,7 +139,7 @@ func refusedUnmount(ctx context.Context, l *log.Entry, path string, top mount.Mo
 	if refusal < attempts {
 		select {
 		case <-ctx.Done():
-		case <-time.After(time.Second):
+		case <-time.After(unmountPause):
 		}
 	}
 	return last
@@ -201,7 +210,7 @@ func unmountStagingLayers(ctx context.Context, l *log.Entry, path string, target
 // UnmountWithForce runs the two with nothing between them, so the unstage
 // runs them itself (question 147).
 func unmountOnce(ctx context.Context, path string, top mount.MountInfo, target string) error {
-	tctx, cancel := context.WithTimeout(ctx, time.Second)
+	tctx, cancel := context.WithTimeout(ctx, unmountTimeout)
 	defer cancel()
 	out, err := command(tctx, "umount", path).CombinedOutput()
 	if err == nil {

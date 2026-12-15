@@ -34,8 +34,9 @@ import (
 )
 
 // commandWaitDelay bounds the wait for the output of a command that its call
-// stopped, when a process that left its group keeps that output open.
-const commandWaitDelay = 5 * time.Second
+// stopped, when a process that left its group keeps that output open. The
+// node's tests shorten it.
+var commandWaitDelay = 5 * time.Second
 
 // execCommand makes the command that command sets up. The node's tests put a
 // fake of each tool in its place.

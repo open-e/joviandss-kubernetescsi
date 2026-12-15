@@ -50,6 +50,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -83,7 +84,8 @@ func TestMain(m *testing.M) {
 // fakeCommandProcess is the process of a fake command: it prints the output
 // of its reply and ends with its exit status. A reply that hangs runs until
 // its call kills it; with Child it first starts a child that hangs as well,
-// in its process group, and holds its output open.
+// in its process group, or with Escape in a group of its own, and holds its
+// output open. With PidFile it writes its PID and its child's there.
 func fakeCommandProcess(spec string) int {
 	var r fakeReply
 	if err := json.Unmarshal([]byte(spec), &r); err != nil {
@@ -91,14 +93,25 @@ func fakeCommandProcess(spec string) int {
 		return 127
 	}
 	os.Stdout.WriteString(r.Out)
+	pids := []string{strconv.Itoa(os.Getpid())}
 	if r.Child {
 		self, _ := os.Executable()
 		child := exec.Command(self)
 		child.Env = append(os.Environ(), fakeCommandEnv+`={"Hang":true}`)
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if r.Escape {
+			child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		}
 		if err := child.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, "fake command: child:", err)
 			return 127
+		}
+		pids = append(pids, strconv.Itoa(child.Process.Pid))
+	}
+	if r.PidFile != "" {
+		// in one rename, so that the test never reads half of it
+		if err := os.WriteFile(r.PidFile+".new", []byte(strings.Join(pids, " ")), 0o644); err == nil {
+			os.Rename(r.PidFile+".new", r.PidFile)
 		}
 	}
 	if r.Hang {
@@ -123,6 +136,9 @@ type fakeReply struct {
 	Exit  int    `json:",omitempty"` // its exit status
 	Hang  bool   `json:",omitempty"` // it runs until its call ends it
 	Child bool   `json:",omitempty"` // with Hang: it leaves a child in its group
+
+	Escape  bool   `json:",omitempty"` // with Child: the child leaves the group
+	PidFile string `json:",omitempty"` // where it writes its PID and its child's
 
 	Missing bool `json:"-"` // the tool cannot be run at all
 }
@@ -163,6 +179,11 @@ func (r *fakeRunner) command(ctx context.Context, name string, args ...string) *
 	tool := r.tools[name]
 	r.mu.Unlock()
 
+	if ctx.Err() != nil {
+		// A command of a call that has ended does not start: Start
+		// answers the error of the context. Its tool changes nothing.
+		return exec.CommandContext(ctx, fakeCommandBinary)
+	}
 	reply := fakeReply{Out: name + ": no fake of this tool\n", Exit: 127}
 	if tool == nil {
 		r.t.Errorf("the node ran %s, and the test has no fake of %s", fakeCall{name, args}, name)
@@ -267,18 +288,27 @@ type fakeHost struct {
 	// intercept, when set, answers a fake command in place of the fake
 	// tool, when it returns true.
 	intercept func(c fakeCall) (fakeReply, bool)
+	// onLogin, when set, follows each session that a login of the fake
+	// iscsiadm opens, under the host's lock: it can change the disk of the
+	// session or its link, as udev or a disk that does not read would.
+	onLogin func(s *fakeSession)
+	// mountCheck, when set, answers the mounter's check of a path in place
+	// of the node's table, when it returns true: a check that fails, or a
+	// corrupted mount.
+	mountCheck func(path string) (mp bool, err error, ok bool)
 
-	mu        sync.Mutex
-	volumes   map[string]*fakeVolume
-	records   map[[2]string]bool // portal, target
-	sessions  []*fakeSession
-	disks     []*fakeDisk
-	nextSID   int
-	nextDisk  int
-	nextAnon  int
-	node      fakeTable // /proc/self/mountinfo of the node plugin
-	host      fakeTable // /host/proc/1/mountinfo
-	sysDevice string    // /host/sys/devices
+	mu         sync.Mutex
+	volumes    map[string]*fakeVolume
+	records    map[[2]string]bool // portal, target
+	nrSessions map[[2]string]int  // node.session.nr_sessions of a record, 1 when unset
+	sessions   []*fakeSession
+	disks      []*fakeDisk
+	nextSID    int
+	nextDisk   int
+	nextAnon   int
+	node       fakeTable // /proc/self/mountinfo of the node plugin
+	host       fakeTable // /host/proc/1/mountinfo
+	sysDevice  string    // /host/sys/devices
 }
 
 // newFakeHost makes a host with no session, no record and no disk, whose
@@ -288,7 +318,8 @@ func newFakeHost(t *testing.T) *fakeHost {
 	t.Helper()
 	root := t.TempDir()
 	h := &fakeHost{t: t, root: root, run: newFakeRunner(t),
-		volumes: map[string]*fakeVolume{}, records: map[[2]string]bool{}, nextSID: 1}
+		volumes: map[string]*fakeVolume{}, records: map[[2]string]bool{},
+		nrSessions: map[[2]string]int{}, nextSID: 1}
 
 	paths := map[*string]string{
 		&hostDev:        filepath.Join(root, "host/dev"),
@@ -365,6 +396,84 @@ func (h *fakeHost) plugin() *NodePlugin {
 		volumesInProcess: map[string]bool{}}
 }
 
+// fakeLog keeps the lines that a node plugin logs, at every level, each as
+// its level, its message and its fields, as they are.
+type fakeLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (fl *fakeLog) Levels() []log.Level { return log.AllLevels }
+
+func (fl *fakeLog) Fire(e *log.Entry) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s", e.Level, e.Message)
+	keys := make([]string, 0, len(e.Data))
+	for k := range e.Data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(&b, " %s=%v", k, e.Data[k])
+	}
+	fl.mu.Lock()
+	defer fl.mu.Unlock()
+	fl.lines = append(fl.lines, b.String())
+	return nil
+}
+
+// of returns the lines of a level, and of every level for "".
+func (fl *fakeLog) of(level string) (lines []string) {
+	fl.mu.Lock()
+	defer fl.mu.Unlock()
+	for _, l := range fl.lines {
+		if level == "" || strings.HasPrefix(l, level+" ") {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+// pluginLogged gives a node plugin as plugin does, whose log, at the level
+// Trace, goes to a fakeLog.
+func (h *fakeHost) pluginLogged() (*NodePlugin, *fakeLog) {
+	np := h.plugin()
+	fl := &fakeLog{}
+	l := log.New()
+	l.SetOutput(io.Discard)
+	l.SetLevel(log.TraceLevel)
+	l.AddHook(fl)
+	np.l = l.WithField("test", h.t.Name())
+	return np, fl
+}
+
+// process gives the host's /proc a process with its command name, and the
+// lines of its maps: "address perms offset major:minor inode path", the
+// device in hexadecimal. links, when given, are its symbolic links, such as
+// cwd or fd/3, and the paths that they lead to.
+func (h *fakeHost) process(pid int, comm string, maps []string, links map[string]string) {
+	dir := filepath.Join(hostProc, strconv.Itoa(pid))
+	if err := os.MkdirAll(filepath.Join(dir, "fd"), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "comm"), []byte(comm+"\n"), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "maps"), []byte(strings.Join(maps, "\n")+"\n"), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+	for name, dst := range links {
+		if err := os.Symlink(dst, filepath.Join(dir, name)); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+// mapsLine is a line of maps for a file on the device major:minor.
+func mapsLine(major, minor int, file string) string {
+	return fmt.Sprintf("7f2a3c000000-7f2a3c021000 r--s 00000000 %02x:%02x 1234 %s", major, minor, file)
+}
+
 // volume is the LUN 0 of a target, a blank disk of 1 GiB until a test or a
 // format gives it a file system.
 func (h *fakeHost) volume(target string) *fakeVolume {
@@ -396,11 +505,29 @@ func (h *fakeHost) loginLocked(portal, target string) *fakeSession {
 	h.nextSID++
 	h.sessions = append(h.sessions, s)
 	s.disk = h.addDiskLocked(s, "0", h.volumeLocked(target))
-	link := stageDevicePath(portal, target, "0")
-	if err := os.Symlink("../../"+s.disk.name, link); err != nil {
+	h.linkLocked(portal, target, "0", s.disk)
+	return s
+}
+
+// link points the by-path link of a target's LUN at a portal to disk d, as
+// udev does, over the link that is there; with d nil it removes the link.
+func (h *fakeHost) link(portal, target, lun string, d *fakeDisk) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.linkLocked(portal, target, lun, d)
+}
+
+func (h *fakeHost) linkLocked(portal, target, lun string, d *fakeDisk) {
+	link := stageDevicePath(portal, target, lun)
+	if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
 		h.t.Fatal(err)
 	}
-	return s
+	if d == nil {
+		return
+	}
+	if err := os.Symlink("../../"+d.name, link); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 // logout ends a session as a logout by hand does, and keeps its node
@@ -417,7 +544,28 @@ func (h *fakeHost) logout(s *fakeSession) {
 func (h *fakeHost) addLUN(s *fakeSession, lun string) *fakeDisk {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.addLUNLocked(s, lun)
+}
+
+func (h *fakeHost) addLUNLocked(s *fakeSession, lun string) *fakeDisk {
 	return h.addDiskLocked(s, lun, &fakeVolume{fs: "ext4", size: 1 << 30, fsSize: 1 << 30})
+}
+
+// multiSession gives the host a node record of target at portal whose
+// node.session.nr_sessions is n: a login to it opens n sessions.
+func (h *fakeHost) multiSession(portal, target string, n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records[[2]string{portal, target}] = true
+	h.nrSessions[[2]string{portal, target}] = n
+}
+
+// record gives the host a node record of target at portal, without a
+// session.
+func (h *fakeHost) record(portal, target string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records[[2]string{portal, target}] = true
 }
 
 // localDisk gives the host a disk that no iSCSI session holds.
@@ -544,6 +692,12 @@ func (h *fakeHost) diskOf(path string) *fakeDisk {
 // the options of the mount and of its file system. A btrfs shows the device
 // number 0, and its disk as its source.
 func (h *fakeHost) mountAt(path string, d *fakeDisk, fs, opts, super string) *fakeMount {
+	return h.mountIn(&h.node, path, d, fs, opts, super)
+}
+
+// mountIn mounts a disk at path in table, as mountAt does: a pod's bind of
+// a volume in the host's table, or a copy under /host in the node's.
+func (h *fakeHost) mountIn(table *fakeTable, path string, d *fakeDisk, fs, opts, super string) *fakeMount {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if fs == "" {
@@ -554,9 +708,29 @@ func (h *fakeHost) mountAt(path string, d *fakeDisk, fs, opts, super string) *fa
 	if fs == "btrfs" {
 		m.Major, m.Minor = 0, d.anon
 	}
-	h.node.add(m)
+	table.add(m)
 	h.writeTables()
 	return m
+}
+
+// put adds a copy of m on top of what is mounted at its path in table, as
+// a mount by hand does: a bind of a directory inside a mount, of another
+// root in its file system.
+func (h *fakeHost) put(table *fakeTable, m fakeMount) *fakeMount {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m.Point = filepath.Clean(m.Point)
+	table.add(&m)
+	h.writeTables()
+	return &m
+}
+
+// unmountFrom takes m out of table, as an unmount by hand does.
+func (h *fakeHost) unmountFrom(table *fakeTable, m *fakeMount) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	table.remove(m)
+	h.writeTables()
 }
 
 // mountOther mounts a file system on no disk at path in table: a tmpfs, or
@@ -734,16 +908,27 @@ func (h *fakeHost) iscsiadm(args []string) fakeReply {
 				return fakeReply{Out: "iscsiadm: default: 1 session requested, but 1 already present.\n", Exit: iscsiErrSessExists}
 			}
 		}
-		h.loginLocked(a.portal, a.target)
+		// a record whose node.session.nr_sessions is n opens n sessions
+		for range max(h.nrSessions[pt], 1) {
+			s := h.loginLocked(a.portal, a.target)
+			if h.onLogin != nil {
+				h.onLogin(s)
+			}
+		}
 		return fakeReply{Out: fmt.Sprintf("Logging in to [iface: default, target: %s, portal: %s]\nLogin to [iface: default, target: %s, portal: %s] successful.\n",
 			a.target, a.portal, a.target, a.portal)}
 	case a.logout:
-		for i, s := range h.sessions {
+		// a logout of a node record ends every session of the record
+		var out strings.Builder
+		for _, s := range slices.Clone(h.sessions) {
 			if s.portal == a.portal && s.target == a.target {
-				h.sessions = slices.Delete(h.sessions, i, i+1)
+				h.sessions = slices.DeleteFunc(h.sessions, func(e *fakeSession) bool { return e == s })
 				h.forgetLocked(s.disk)
-				return fakeReply{Out: fmt.Sprintf("Logout of [sid: %d, target: %s, portal: %s] successful.\n", s.sid, a.target, a.portal)}
+				fmt.Fprintf(&out, "Logout of [sid: %d, target: %s, portal: %s] successful.\n", s.sid, a.target, a.portal)
 			}
+		}
+		if out.Len() > 0 {
+			return fakeReply{Out: out.String()}
 		}
 		return fakeReply{Out: "iscsiadm: No matching sessions found\n", Exit: iscsiErrNoObjsFound}
 	case a.op == "new":
@@ -753,6 +938,7 @@ func (h *fakeHost) iscsiadm(args []string) fakeReply {
 		return fakeReply{Out: "iscsiadm: No records found\n", Exit: iscsiErrNoObjsFound}
 	case a.op == "delete":
 		delete(h.records, pt)
+		delete(h.nrSessions, pt)
 		return fakeReply{}
 	case a.op == "update":
 		return fakeReply{}
@@ -914,6 +1100,11 @@ type fakeMounter struct {
 var _ mount.MounterForceUnmounter = fakeMounter{}
 
 func (m fakeMounter) IsMountPoint(file string) (bool, error) {
+	if m.h.mountCheck != nil {
+		if mp, err, ok := m.h.mountCheck(file); ok {
+			return mp, err
+		}
+	}
 	if _, err := os.Stat(file); err != nil {
 		return false, err
 	}
@@ -1000,4 +1191,261 @@ func stageRequest(volumeID, path string, addrs ...string) *csi.NodeStageVolumeRe
 		},
 		VolumeCapability: capability("ext4", csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER),
 	}
+}
+
+// endingCall is the context of a call that the test ends at the moment it
+// picks: with DeadlineExceeded, as when the call's deadline passes, or with
+// Canceled, as when the CO cancels it. A call with a deadline carries one an
+// hour away, which the stage's waits take as theirs; one without carries
+// none, and the stage's waits last waitWithoutDeadline.
+type endingCall struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	once     sync.Once
+	mu       sync.Mutex
+	err      error
+}
+
+func newEndingCall(withDeadline bool) *endingCall {
+	c := &endingCall{Context: context.Background(), done: make(chan struct{})}
+	if withDeadline {
+		c.deadline = time.Now().Add(time.Hour)
+	}
+	return c
+}
+
+func (c *endingCall) Deadline() (time.Time, bool) { return c.deadline, !c.deadline.IsZero() }
+
+func (c *endingCall) Done() <-chan struct{} { return c.done }
+
+func (c *endingCall) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+// end ends the call with err, context.DeadlineExceeded or context.Canceled.
+func (c *endingCall) end(err error) {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.err = err
+		c.mu.Unlock()
+		close(c.done)
+	})
+}
+
+// fakeHangingDisk is a disk whose read does not return until the test lets
+// it: its file under the host's /dev is a FIFO, whose reader waits for a
+// writer, and then for data. A hard link outside /dev keeps the FIFO when a
+// logout takes the disk off the host.
+type fakeHangingDisk struct {
+	t    *testing.T
+	link string
+	w    *os.File // the writer that the test holds once a reader waits
+}
+
+// hangLocked makes the file of disk d a FIFO, under the host's lock: an
+// onLogin of a test does it to the disk of a new session.
+func (h *fakeHost) hangLocked(d *fakeDisk) *fakeHangingDisk {
+	hd := &fakeHangingDisk{t: h.t, link: filepath.Join(h.root, d.name+".fifo")}
+	var st unix.Stat_t
+	err := os.Remove(d.file)
+	if err == nil {
+		err = unix.Mkfifo(d.file, 0o644)
+	}
+	if err == nil {
+		err = os.Link(d.file, hd.link)
+	}
+	if err == nil {
+		err = unix.Stat(d.file, &st)
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	d.ino = st.Ino
+	h.t.Cleanup(hd.letGo)
+	return hd
+}
+
+// openWriter opens the FIFO for writing; it fails with ENXIO while no
+// reader has it open or waits to open it.
+func (hd *fakeHangingDisk) openWriter() (*os.File, error) {
+	fd, err := unix.Open(hd.link, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), hd.link), nil
+}
+
+// reading waits up to 10 s for a reader of the disk, and then holds a
+// writer, so that the reader goes on waiting, in its read. It tells
+// whether a reader came.
+func (hd *fakeHangingDisk) reading() bool {
+	if hd.w != nil {
+		return true
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if w, err := hd.openWriter(); err == nil {
+			hd.w = w
+			return true
+		}
+	}
+	return false
+}
+
+// feed gives a waiting reader the 4 KiB that it reads, and tells whether it
+// took them within 10 s.
+func (hd *fakeHangingDisk) feed() bool {
+	if !hd.reading() {
+		return false
+	}
+	if _, err := hd.w.Write(make([]byte, 4096)); err != nil {
+		hd.t.Error(err)
+		return false
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		// TIOCINQ is FIONREAD of Linux: the bytes that wait in the FIFO
+		if n, err := unix.IoctlGetInt(int(hd.w.Fd()), unix.TIOCINQ); err == nil && n == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// closed lets go of the writer, and tells whether every reader has closed
+// the disk within 10 s.
+func (hd *fakeHangingDisk) closed() bool {
+	if hd.w != nil {
+		hd.w.Close()
+		hd.w = nil
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		w, err := hd.openWriter()
+		if err == unix.ENXIO {
+			return true
+		}
+		if err == nil {
+			// a reader still waits: let it read the end of the FIFO
+			w.Close()
+		}
+	}
+	return false
+}
+
+// letGo ends a read that waits, with the end of the FIFO, so that no read
+// outlives its test.
+func (hd *fakeHangingDisk) letGo() {
+	if hd.w != nil {
+		hd.w.Close()
+		hd.w = nil
+	}
+	if w, err := hd.openWriter(); err == nil {
+		w.Close()
+	}
+}
+
+// fakeHung is a fake command that hangs, with a child in its process group,
+// or one that left it: the test sees, by a pidfd of each, whether they ended
+// with the call that ran them. It kills what is left of them when the test
+// ends, by the pidfd, which no other process can take over.
+type fakeHung struct {
+	t    *testing.T
+	file string
+
+	mu  sync.Mutex
+	fds []int
+}
+
+func newFakeHung(t *testing.T) *fakeHung {
+	hg := &fakeHung{t: t, file: filepath.Join(t.TempDir(), "pids")}
+	t.Cleanup(hg.kill)
+	return hg
+}
+
+// reply is the reply of the command: it hangs, with a child in its group,
+// or with escape a child in a group of its own.
+func (hg *fakeHung) reply(escape bool) fakeReply {
+	return fakeReply{Hang: true, Child: true, Escape: escape, PidFile: hg.file}
+}
+
+// running waits up to 10 s for the command and its child to run, and holds a
+// pidfd of each. It tells whether they came.
+func (hg *fakeHung) running() bool {
+	hg.mu.Lock()
+	defer hg.mu.Unlock()
+	if len(hg.fds) > 0 {
+		return true
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		b, err := os.ReadFile(hg.file)
+		if err != nil {
+			continue
+		}
+		for _, f := range strings.Fields(string(b)) {
+			pid, err := strconv.Atoi(f)
+			if err != nil {
+				hg.t.Errorf("the PID file holds %q", b)
+				continue
+			}
+			fd, err := unix.PidfdOpen(pid, 0)
+			if err != nil {
+				// it ended before the test looked: it runs no more
+				hg.t.Logf("pidfd of %d: %v", pid, err)
+				continue
+			}
+			hg.fds = append(hg.fds, fd)
+		}
+		return true
+	}
+	return false
+}
+
+// left waits up to d for the processes to end, and tells how many still
+// run then: a pidfd reads once its process has ended.
+func (hg *fakeHung) left(d time.Duration) int {
+	hg.mu.Lock()
+	defer hg.mu.Unlock()
+	left := 0
+	end := time.Now().Add(d)
+	for _, fd := range hg.fds {
+		for {
+			wait := max(int(time.Until(end).Milliseconds()), 0)
+			n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, wait)
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil || n == 0 {
+				left++
+			}
+			break
+		}
+	}
+	return left
+}
+
+// kill kills what is left of the processes, and lets go of the pidfds.
+func (hg *fakeHung) kill() {
+	hg.mu.Lock()
+	defer hg.mu.Unlock()
+	for _, fd := range hg.fds {
+		unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+		unix.Close(fd)
+	}
+	hg.fds = nil
+}
+
+// endWhenRunning ends call with err once the hung command runs, so that the
+// call ends while it waits for the command; it returns when it ended the
+// call.
+func (hg *fakeHung) endWhenRunning(call *endingCall, err error) <-chan time.Time {
+	at := make(chan time.Time, 1)
+	go func() {
+		if !hg.running() {
+			hg.t.Errorf("the hung command did not run within 10 s")
+		}
+		call.end(err)
+		at <- time.Now()
+	}()
+	return at
 }
