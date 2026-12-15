@@ -107,6 +107,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # The path of iscsiadm on the host, here the path on Talos.
+            # Give the path your hosts use, or take the variable out: the
+            # image then tries /usr/sbin/iscsiadm, /sbin/iscsiadm and
+            # /usr/local/sbin/iscsiadm in turn.
+            - name: ISCSIADM_HOST_PATH
+              value: /usr/local/sbin/iscsiadm
           volumeMounts:
             - name: host
               mountPath: /host
