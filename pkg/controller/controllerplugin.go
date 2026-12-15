@@ -106,6 +106,9 @@ type ControllerPlugin struct {
 // most, the longest name seen accepted.
 const maxTargetName = 220
 
+// maxPoolName is the longest name of the pool that the plugin takes.
+const maxPoolName = 12
+
 var targetNameRegexp = regexp.MustCompile(`^[a-z0-9]([a-z0-9.:-]*[a-z0-9])?$`)
 
 // checkIQNPrefix checks the iscsi.iqn setting once, at setup. The plugin
@@ -180,6 +183,14 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 		return err
 	}
 
+	// The pool's name is part of a snapshot's full name on JovianDSS,
+	// <pool>/<volume>@<snapshot>, of at most 255 characters: with a volume
+	// name of 128 and a snapshot name of 113, 12 are left for the pool.
+	if len(cfg.Pool) > maxPoolName {
+		return status.Errorf(codes.InvalidArgument,
+			"pool: %q is refused: it has %d characters, and the name of a pool has at most %d",
+			cfg.Pool, len(cfg.Pool), maxPoolName)
+	}
 	cp.pool = cfg.Pool
 
 	return nil
