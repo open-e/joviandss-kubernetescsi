@@ -59,7 +59,12 @@ func (d *CSIISCSiDriver) CreateVolumeFromSnapshot(ctx context.Context, pool stri
 	return d.re.CreateClone(ctx, pool, sd.ld.VDS(), clonedata)
 }
 
-func (d *CSIISCSiDriver) deleteIntermediateSnapshot(ctx context.Context, pool string, vds string, sds string) (err jrest.RestError) {
+// deleteIntermediateSnapshot deletes the snapshot sds of the volume vds that
+// the clone named clone is made from. A snapshot that the appliance keeps
+// for its one clone, the clone named clone, is that clone's own: the clone
+// exists already. The snapshot takes the clone's name or the hash form of
+// its CSI name (IntermediateSnapshotName), so the two names are given apart.
+func (d *CSIISCSiDriver) deleteIntermediateSnapshot(ctx context.Context, pool string, vds string, sds string, clone string) (err jrest.RestError) {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(logrus.Fields{
 		"func":    "deleteIntermediateSnapshot",
@@ -91,8 +96,8 @@ func (d *CSIISCSiDriver) deleteIntermediateSnapshot(ctx context.Context, pool st
 			} else {
 				// Target volume already created
 				if clones := snap.ClonesNames(); len(clones) == 1 {
-					if clones[0] == sds {
-						return jrest.GetError(jrest.RestErrorResourceExists, fmt.Sprintf("Volume %s created from volume %s already exists", sds, vds))
+					if clones[0] == clone {
+						return jrest.GetError(jrest.RestErrorResourceExists, fmt.Sprintf("Volume %s created from volume %s already exists", clone, vds))
 					}
 				} else {
 					return jrest.GetError(jrest.RestErrorStorageFailureUnknown, fmt.Sprintf("Intermediate snapshot have multiple clones: %+v, that should never happen", clones))
@@ -124,7 +129,9 @@ func (d *CSIISCSiDriver) CreateVolumeFromVolume(ctx context.Context, pool string
 		"section": "driver",
 	})
 
-	snapdata := jrest.CreateSnapshotDescriptor{SnapshotName: nvd.VDS()}
+	// the snapshot the clone is made from, named after it (question 90)
+	isn := IntermediateSnapshotName(pool, vd, nvd)
+	snapdata := jrest.CreateSnapshotDescriptor{SnapshotName: isn}
 
 	if err := d.re.CreateSnapshot(ctx, pool, vd.VDS(), &snapdata); err != nil {
 		code := err.GetCode()
@@ -132,16 +139,16 @@ func (d *CSIISCSiDriver) CreateVolumeFromVolume(ctx context.Context, pool string
 
 		// Probably it was already created
 		if code == jrest.RestErrorResourceExists {
-			d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), nvd.VDS())
+			d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), isn, nvd.VDS())
 		}
 		return err
 	}
 
-	clonedata := jrest.CloneVolumeDescriptor{Name: nvd.VDS(), Snapshot: nvd.VDS()}
+	clonedata := jrest.CloneVolumeDescriptor{Name: nvd.VDS(), Snapshot: isn}
 	if err = d.re.CreateClone(ctx, pool, vd.VDS(), clonedata); err != nil {
-		l.Warnf("Unable to create volume %s from snapshot %s of volume %s, because of error %+v. Removing intermediate snapshot", nvd.VDS(), nvd.VDS(), vd.VDS(), err.Error())
+		l.Warnf("Unable to create volume %s from snapshot %s of volume %s, because of error %+v. Removing intermediate snapshot", nvd.VDS(), isn, vd.VDS(), err.Error())
 
-		d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), nvd.VDS())
+		d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), isn, nvd.VDS())
 		return err
 	}
 
