@@ -650,10 +650,27 @@ func (cp *ControllerPlugin) CreateSnapshot(ctx context.Context, req *csi.CreateS
 	if err != nil {
 		return nil, err
 	}
+	if len(req.GetName()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Snapshot name missing in request")
+	}
 
 	sd := jdrvr.NewSnapshotDescFromName(vd, req.GetName())
 
-	rErr := cp.d.CreateSnapshot(ctx, cp.pool, vd, sd)
+	// JovianDSS keeps a snapshot's name within its volume, and the ID of a
+	// snapshot is its name alone: the name is looked for in the whole pool,
+	// on any volume of the build's kind, whoever named it. One search, with
+	// the test of SnapshotByID: every new name misses there.
+	taken, found, rErr := jdrvr.SnapshotByID(ctx, cp.d, cp.pool, sd.SDS(), 1)
+	switch {
+	case rErr != nil:
+		return nil, status.Errorf(codes.Internal, "Unable to look for snapshot %s in pool %s: %s", sd.SDS(), cp.pool, rErr.Error())
+	case found && taken.Parent.Name != vd.VDS():
+		return nil, status.Errorf(codes.AlreadyExists, "Snapshot name %s is taken by a snapshot of volume %s", req.GetName(), taken.Parent.Name)
+	case found:
+		// the source volume has it: the answer is that snapshot
+	default:
+		rErr = cp.d.CreateSnapshot(ctx, cp.pool, vd, sd)
+	}
 
 	switch jrest.ErrCode(rErr) {
 	case jrest.RestErrorResourceBusy:
@@ -667,12 +684,24 @@ func (cp *ControllerPlugin) CreateSnapshot(ctx context.Context, req *csi.CreateS
 		l.Warn(emsg)
 		return nil, status.Error(codes.ResourceExhausted, emsg)
 	case jrest.RestErrorOk:
-		l.Debugf("Snapshot %s was created", sd.Name())
+		l.Debugf("Snapshot %s is on volume %s", sd.Name(), vd.Name())
 	default:
 		return nil, status.Error(codes.Internal, rErr.Error())
 	}
 
-	snap, rErr := cp.d.GetSnapshot(ctx, cp.pool, vd, sd)
+	// The snapshot is read at its own path. While the path answers that it
+	// does not exist, it is read again, SnapshotTries in all, SnapshotPause
+	// apart, within the time of the call (question 135).
+	var snap *jdrvr.GeneralSnapshot
+	for try := 1; ; try++ {
+		snap, rErr = cp.d.GetSnapshot(ctx, cp.pool, vd, sd)
+		if jrest.ErrCode(rErr) != jrest.RestErrorResourceDNE || try >= jdrvr.SnapshotTries {
+			break
+		}
+		if rErr = jdrvr.SleepWithin(ctx, jdrvr.SnapshotPause); rErr != nil {
+			break
+		}
+	}
 
 	switch jrest.ErrCode(rErr) {
 	case jrest.RestErrorResourceBusy:
