@@ -412,33 +412,6 @@ func MountNFSVolume(ctx context.Context, volumeCapability csi.VolumeCapability, 
 	return nil
 }
 
-// UnMountVolume unmounts volume
-func UMountDevice(ctx context.Context, umounter mount.MounterForceUnmounter, device string) error {
-	l := jcom.LFC(ctx)
-
-	l = l.WithFields(log.Fields{
-		"func":    "UnMountVolume",
-		"section": "node",
-	})
-
-	m := mount.SafeFormatAndMount{
-		Interface: mount.New(""),
-		Exec:      kexec.New(),
-	}
-	// umount ends with the call.
-	umounter = withCall(ctx, umounter)
-
-	if mounts, err := m.GetMountRefs(device); err != nil {
-		return err
-	} else {
-		for _, mpoint := range mounts {
-			umounter.UnmountWithForce(mpoint, time.Minute)
-		}
-	}
-	umounter.UnmountWithForce(device, time.Minute)
-	return nil
-}
-
 func BindVolume(ctx context.Context, mounter mount.Interface, from string, to string, ro bool) error {
 	l := jcom.LFC(ctx)
 

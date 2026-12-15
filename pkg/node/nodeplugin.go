@@ -193,14 +193,18 @@ func (np *NodePlugin) NodeUnstageVolume(
 		return nil, status.Error(codes.InvalidArgument, "Staging target path missing in request")
 	}
 
-	var ok bool
-	var umounter mount.MounterForceUnmounter
-	if umounter, ok = np.mounter.(mount.MounterForceUnmounter); ok {
-		if err := UmountVolume(ctx, umounter, req.GetStagingTargetPath()); err != nil {
+	// The iSCSI build checks the owner of each mount at the staging path
+	// before it unmounts it, and then logs out of the volume's target
+	// (questions 147 and 154 to 156). The NFS build unmounts its share in
+	// the same attempts, and checks no owner (questions 13 and 124).
+	if jcom.PluginProtocol == jcom.ISCSI {
+		if err := np.iscsiUnstage(ctx, req.GetVolumeId(), req.GetStagingTargetPath()); err != nil {
 			return nil, callError(ctx, err)
 		}
-	} else {
-		return nil, status.Error(codes.Internal, "Unable to identify umounter")
+		return &csi.NodeUnstageVolumeResponse{}, nil
+	}
+	if err := np.nfsUnstage(ctx, req.GetStagingTargetPath()); err != nil {
+		return nil, callError(ctx, err)
 	}
 
 	return &csi.NodeUnstageVolumeResponse{}, nil

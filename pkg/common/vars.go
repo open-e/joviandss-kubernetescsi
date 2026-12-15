@@ -58,6 +58,13 @@ var IqnPrefix = DefaultIqnPrefix
 // DefaultIqnPrefix is the controller's iscsi.iqn when it is not set.
 const DefaultIqnPrefix = "iqn.csi.2019-04"
 
+// UnmountAttempts is how many refused unmounts an unstage tries, a second
+// apart (--unmountattempts). A value at or below 0 counts as the default.
+var UnmountAttempts = DefaultUnmountAttempts
+
+// DefaultUnmountAttempts is the value of --unmountattempts when it is not set.
+const DefaultUnmountAttempts = 16
+
 // Log level
 var LogLevel string
 

@@ -100,6 +100,7 @@ func handleArgs() *jcom.JovianDSSCfg {
 	flag.StringVar(&jcom.NodeID, "nodeid", "", "Id of the kubernetes node")
 	flag.StringVar(&jcom.IqnPrefix, "iqnprefix", jcom.DefaultIqnPrefix, "Prefix of the names of the iSCSI targets: the controller's iscsi.iqn")
 	flag.DurationVar(&jcom.DiskReadTimeout, "diskreadtimeout", jcom.DefaultDiskReadTimeout, "How long a stage waits for the read of the first 4 KiB of a volume's disk")
+	flag.IntVar(&jcom.UnmountAttempts, "unmountattempts", jcom.DefaultUnmountAttempts, "How many refused unmounts an unstage tries, a second apart")
 	flag.StringVar(&configPath, "config", "", "Path to configuration file")
 	flag.StringVar(&logLevel, "loglevel", "WARNING", "Log Level, default is Warning")
 	flag.StringVar(&logPath, "logpath", "", "Log file location")
