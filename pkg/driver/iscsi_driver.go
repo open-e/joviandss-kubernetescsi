@@ -515,6 +515,11 @@ func (d *CSIISCSiDriver) DeleteSnapshot(ctx context.Context, pool string, ld Lun
 	deldata := jrest.DeleteSnapshotDescriptor{ForceUmount: &forceUmount}
 
 	err := d.re.DeleteSnapshot(ctx, pool, ld.VDS(), sd.SDS(), deldata)
+	if err == nil {
+		// the snapshot is gone: a successful delete returns no error,
+		// and there is no code to read
+		return nil
+	}
 
 	var dvols []string
 	var dsnaps []string
