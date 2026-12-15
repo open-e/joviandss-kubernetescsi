@@ -42,13 +42,6 @@ func (np *NodePlugin) PublishVolume(ctx context.Context, req *csi.NodePublishVol
 
 	l.Debugf("Publish volume %s: target path %s, staging path %s, read only %t", req.GetVolumeId(), req.GetTargetPath(), req.GetStagingTargetPath(), req.GetReadonly())
 
-	vcap := req.GetVolumeCapability()
-	block := vcap.GetBlock() != nil
-
-	if block {
-		return status.Error(codes.Unimplemented, "Block attaching is not supported")
-	}
-
 	if mp, _ := np.mounter.IsMountPoint(req.GetTargetPath()); mp == true {
 		return nil
 	}

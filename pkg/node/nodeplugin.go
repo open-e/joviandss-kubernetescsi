@@ -111,6 +111,27 @@ func (np *NodePlugin) NodeStageVolume(
 	l.Debugf("PublishContext %+v", req.GetPublishContext())
 	l.Debugf("StagingTargetPath %s", req.GetStagingTargetPath())
 	l.Debugf("VolumeCapability %+v", req.GetVolumeCapability())
+
+	// Check the request before any command runs or any directory is made.
+	if len(req.GetVolumeId()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
+	}
+	if len(req.GetStagingTargetPath()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Staging target path missing in request")
+	}
+	if req.GetVolumeCapability() == nil {
+		return nil, status.Error(codes.InvalidArgument, "Volume capability missing in request")
+	}
+	if reason := missingCapabilityField(req.GetVolumeCapability()); reason != "" {
+		return nil, status.Errorf(codes.InvalidArgument, "Volume capability: %s", reason)
+	}
+	// A capability the build does not support exceeds the capabilities of
+	// the volume (question 84). A block one is among them: a stage formats
+	// the device, and a block volume would lose its data.
+	if reason := jcom.UnsupportedCapability(req.GetVolumeCapability()); reason != "" {
+		return nil, status.Errorf(codes.FailedPrecondition, "Volume capability: %s", reason)
+	}
+
 	var msg string
 	var err error
 	var exists bool
@@ -159,6 +180,14 @@ func (np *NodePlugin) NodeUnstageVolume(
 	ctx = jcom.WithLogger(ctx, l)
 
 	l.Debugf("Node Unstage Volume %s", req.GetVolumeId())
+
+	if len(req.GetVolumeId()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
+	}
+	if len(req.GetStagingTargetPath()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Staging target path missing in request")
+	}
+
 	var ok bool
 	var umounter mount.MounterForceUnmounter
 	if umounter, ok = np.mounter.(mount.MounterForceUnmounter); ok {
@@ -177,8 +206,6 @@ func (np *NodePlugin) NodePublishVolume(
 	ctx context.Context,
 	req *csi.NodePublishVolumeRequest,
 ) (*csi.NodePublishVolumeResponse, error) {
-	// TODO: ValidateCapability()
-
 	l := np.l.WithFields(log.Fields{
 		"request": "NodePublishVolume",
 		"func":    "NodePublishVolume",
@@ -190,8 +217,10 @@ func (np *NodePlugin) NodePublishVolume(
 	l.Debugf("Node Publish Volume %s", req.GetVolumeId())
 
 	// Check the request before anything is made on the node. The capability
-	// comes before the staging path: a request without a capability may
-	// carry no staging path either, and answers InvalidArgument.
+	// comes before the staging path, its access type and its access mode
+	// included: a request without a capability, or with one that lacks
+	// either, may carry no staging path either, and answers
+	// InvalidArgument (question 114).
 	if len(req.GetVolumeId()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
 	}
@@ -200,6 +229,16 @@ func (np *NodePlugin) NodePublishVolume(
 	}
 	if req.GetVolumeCapability() == nil {
 		return nil, status.Error(codes.InvalidArgument, "Volume capability missing in request")
+	}
+	if reason := missingCapabilityField(req.GetVolumeCapability()); reason != "" {
+		return nil, status.Errorf(codes.InvalidArgument, "Volume capability: %s", reason)
+	}
+	// A capability the build does not support exceeds the capabilities of
+	// the volume, a block one among them (question 84). The file system
+	// type is left to the stage: a publish binds the mount that the stage
+	// made, whatever type the request names (question 169).
+	if reason := jcom.UnsupportedAccess(req.GetVolumeCapability()); reason != "" {
+		return nil, status.Errorf(codes.FailedPrecondition, "Volume capability: %s", reason)
 	}
 	if len(req.GetStagingTargetPath()) == 0 {
 		return nil, status.Error(codes.FailedPrecondition, "Staging target path not set")
@@ -254,6 +293,13 @@ func (np *NodePlugin) NodeUnpublishVolume(
 
 	l.Debugf("Node Unpublish Volume %s", req.GetVolumeId())
 
+	if len(req.GetVolumeId()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Volume ID missing in request")
+	}
+	if len(req.GetTargetPath()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
+	}
+
 	if err := np.UnpublishVolume(ctx, req); err != nil {
 		return nil, callError(ctx, err)
 	}
@@ -294,4 +340,18 @@ func (ns *NodePlugin) NodeGetCapabilities(
 // NodeGetVolumeStats volume total and available space
 func (np *NodePlugin) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeStatsRequest) (*csi.NodeGetVolumeStatsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "")
+}
+
+// missingCapabilityField names the required field that a capability lacks:
+// its access type, mount or block, or its access mode. The mode UNKNOWN is
+// the empty value of the field, so it counts as missing. It returns "" when
+// neither is missing.
+func missingCapabilityField(vc *csi.VolumeCapability) string {
+	if jcom.NoAccessType(vc) {
+		return "the access type is missing"
+	}
+	if vc.GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_UNKNOWN {
+		return "the access mode is missing"
+	}
+	return ""
 }
