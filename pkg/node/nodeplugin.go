@@ -140,7 +140,7 @@ func (np *NodePlugin) NodeStageVolume(
 	}
 
 	if err := np.StageVolume(ctx, req); err != nil {
-		return nil, err
+		return nil, callError(ctx, err)
 	}
 	return &csi.NodeStageVolumeResponse{}, nil
 }
@@ -163,7 +163,7 @@ func (np *NodePlugin) NodeUnstageVolume(
 	var umounter mount.MounterForceUnmounter
 	if umounter, ok = np.mounter.(mount.MounterForceUnmounter); ok {
 		if err := UmountVolume(ctx, umounter, req.GetStagingTargetPath()); err != nil {
-			return nil, err
+			return nil, callError(ctx, err)
 		}
 	} else {
 		return nil, status.Error(codes.Internal, "Unable to identify umounter")
@@ -233,7 +233,7 @@ func (np *NodePlugin) NodePublishVolume(
 				l.Warnf("Unable to remove target path %s: %s", req.GetTargetPath(), rErr.Error())
 			}
 		}
-		return nil, err
+		return nil, callError(ctx, err)
 	}
 
 	return &csi.NodePublishVolumeResponse{}, nil
@@ -255,7 +255,7 @@ func (np *NodePlugin) NodeUnpublishVolume(
 	l.Debugf("Node Unpublish Volume %s", req.GetVolumeId())
 
 	if err := np.UnpublishVolume(ctx, req); err != nil {
-		return nil, err
+		return nil, callError(ctx, err)
 	}
 
 	l.Debugf("Node Unpublish Volume %s from path %s Done.", req.GetVolumeId(), req.GetTargetPath())

@@ -18,6 +18,7 @@ under the License.
 package node
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -169,7 +170,7 @@ func turnedReadOnly(mi mount.MountInfo) bool {
 // mount of the volume, one whose device is gone, and looks again. Each look
 // unmounts at most one mount, so it looks at most once more than the mounts
 // the path held at its first look.
-func (np *NodePlugin) checkStagingPath(path string, portals []string, target, lun string) (bool, error) {
+func (np *NodePlugin) checkStagingPath(ctx context.Context, path string, portals []string, target, lun string) (bool, error) {
 	looks := -1
 	for look := 0; ; look++ {
 		layers, err := stagingLayers(path)
@@ -214,8 +215,9 @@ func (np *NodePlugin) checkStagingPath(path string, portals []string, target, lu
 		// No block device is behind the mount: it is the volume's own stale
 		// mount, whose session was logged out while it was mounted, or came
 		// back under another device. Unmount it without asking IsMountPoint,
-		// which a stale mount answers with an error.
-		if err := np.mounter.Unmount(path); err != nil {
+		// which a stale mount answers with an error. The umount ends with the
+		// call.
+		if err := withCall(ctx, np.mounter).Unmount(path); err != nil {
 			return false, status.Errorf(codes.Internal, "Cannot unmount stale staging path %s: %s", path, err.Error())
 		}
 	}

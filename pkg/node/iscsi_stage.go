@@ -89,7 +89,7 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 	for _, addr := range addrs {
 		portals = append(portals, addr+":"+port)
 	}
-	staged, err := np.checkStagingPath(filepath.Clean(req.GetStagingTargetPath()), portals, iqn, lun)
+	staged, err := np.checkStagingPath(ctx, filepath.Clean(req.GetStagingTargetPath()), portals, iqn, lun)
 	if err != nil {
 		l.Error(err.Error())
 		return err
@@ -107,7 +107,7 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 
 		fullPortal := addr + ":" + port
 
-		if _, err := iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "-o", "new"); err != nil {
+		if _, err := iscsiadm(ctx, "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "new"); err != nil {
 			l.Warnf("Unable to create target record for target %s: %s", iqn, err.Error())
 			lastErr = err
 			continue
@@ -115,9 +115,9 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 			// return errors.New(msg)
 		}
 
-		if _, err := iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "--login"); err != nil {
+		if _, err := iscsiadm(ctx, "-m", "node", "-p", fullPortal, "-T", iqn, "--login"); err != nil {
 			// t.ClearChapCred()
-			iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete")
+			iscsiadm(ctx, "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete")
 			l.Warnf("Unable to log in to target %s: %s", iqn, err.Error())
 			lastErr = err
 			continue
@@ -127,8 +127,8 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 
 		devicePath := strings.Join([]string{deviceIPPath, fullPortal, "iscsi", iqn, "lun", lun}, "-")
 		if err := FormatMountVolume(ctx, *req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
-			iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "--logout")
-			iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete")
+			iscsiadm(ctx, "-m", "node", "-p", fullPortal, "-T", iqn, "--logout")
+			iscsiadm(ctx, "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete")
 			msg := fmt.Sprintf("Failure in disk attaching procedure, err %s", err.Error())
 			l.Error(msg)
 			return status.Errorf(codes.Internal, msg)
@@ -143,12 +143,13 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 	return status.Error(codes.Internal, msg)
 }
 
-// iscsiadm runs iscsiadm with args, and returns what it printed. Its error
-// names the command, wraps the error of the run, so that iscsiadmExitCode
-// finds the exit status, and holds what the command printed. An iscsiadm that
-// cannot be run at all fails the same way.
-func iscsiadm(args ...string) ([]byte, error) {
-	out, err := exec.Command("iscsiadm", args...).CombinedOutput()
+// iscsiadm runs iscsiadm with args, as a command that ends with the call of
+// ctx, and returns what it printed. Its error names the command, wraps the
+// error of the run, so that iscsiadmExitCode finds the exit status, and holds
+// what the command printed. An iscsiadm that cannot be run at all fails the
+// same way.
+func iscsiadm(ctx context.Context, args ...string) ([]byte, error) {
+	out, err := command(ctx, "iscsiadm", args...).CombinedOutput()
 	if err != nil {
 		return out, fmt.Errorf("iscsiadm %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
@@ -175,8 +176,8 @@ func (np *NodePlugin) ISCSiUnStageVolume(ctx context.Context, req *csi.NodeStage
 		"func":    "ISCSIUnStageVolume",
 		"section": "node",
 	})
-	umounter := np.mounter.(mount.MounterForceUnmounter)
-	if mp, _ := np.mounter.IsMountPoint(req.GetStagingTargetPath()); mp == true {
+	umounter := withCall(ctx, np.mounter)
+	if mp, _ := umounter.IsMountPoint(req.GetStagingTargetPath()); mp == true {
 		if err := umounter.UnmountWithForce(req.GetStagingTargetPath(), time.Minute); err != nil {
 			msg = fmt.Sprintf("Failure in umounting %s unmounting %s", req.GetStagingTargetPath(), err.Error())
 			l.Warn(msg)
@@ -227,8 +228,8 @@ func (np *NodePlugin) ISCSiUnStageVolume(ctx context.Context, req *csi.NodeStage
 		if exists, _ := mount.PathExists(devicePath); exists {
 
 			UMountDevice(ctx, umounter, devicePath)
-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--logout").Run()
-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete").Run()
+			iscsiadm(ctx, "-m", "node", "-p", fullPortal, "-T", iqn, "--logout")
+			iscsiadm(ctx, "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete")
 			return nil
 		}
 	}

@@ -90,9 +90,10 @@ func waitForPathToExistInternal(devicePath *string, maxRetries int, deviceTransp
 func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapability, device string, location string) error {
 	var err error
 	var msg string
+	// blkid, fsck, mkfs and mount end with the call.
 	m := mount.SafeFormatAndMount{
-		Interface: mount.New(""),
-		Exec:      kexec.New(),
+		Interface: withCall(ctx, mount.New("")),
+		Exec:      callExec{Interface: kexec.New(), ctx: ctx},
 	}
 
 	l := jcom.LFC(ctx)
@@ -172,6 +173,8 @@ func UMountDevice(ctx context.Context, umounter mount.MounterForceUnmounter, dev
 		Interface: mount.New(""),
 		Exec:      kexec.New(),
 	}
+	// umount ends with the call.
+	umounter = withCall(ctx, umounter)
 
 	if mounts, err := m.GetMountRefs(device); err != nil {
 		return err
@@ -196,7 +199,7 @@ func BindVolume(ctx context.Context, mounter mount.Interface, from string, to st
 	if ro {
 		opts = append(opts, "ro")
 	}
-	if err := mounter.Mount(from, to, "", opts); err != nil {
+	if err := withCall(ctx, mounter).Mount(from, to, "", opts); err != nil {
 		l.Errorf("Unable to bind %s to %s: %s", from, to, err.Error())
 		return status.Error(codes.Internal, err.Error())
 	}
@@ -214,6 +217,7 @@ func UmountVolume(ctx context.Context, umounter mount.MounterForceUnmounter, mnt
 	})
 
 	l.Debugf("Umounting %s", mnt)
+	umounter = withCall(ctx, umounter)
 	if mp, _ := umounter.IsMountPoint(mnt); mp == true {
 		if err := umounter.UnmountWithForce(mnt, time.Minute); err != nil {
 			l.Warnf("Unmounting %s failed because of %s", mnt, err.Error())
