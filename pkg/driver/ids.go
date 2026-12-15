@@ -48,11 +48,11 @@ func NewSnapshotDescFromCSIID(id string) (*SnapshotDesc, jcom.IDState) {
 // moment after its create, so a search of CreateVolume from a snapshot
 // that finds nothing is sent again, SnapshotTries in all, SnapshotPause
 // apart. CreateSnapshot reads its new snapshot at its own path as many
-// times (questions 135 and 145).
-const (
-	SnapshotTries = 7
-	SnapshotPause = time.Second
-)
+// times (questions 135 and 145). SnapshotPause is a variable so that the
+// unit tests can shorten it.
+const SnapshotTries = 7
+
+var SnapshotPause = time.Second
 
 // SnapshotByID finds the snapshot whose ID is id, read by ReadSnapshotID.
 // It searches the pool for the ID as a name, up to tries times:

@@ -51,6 +51,20 @@ type fakeJovian struct {
 	routes    map[string]func(r applianceRequest) (int, interface{})
 	requests  []applianceRequest
 	snapshots []object // the snapshots of the pool, of both kinds
+	searches  int      // the searches of the pool's snapshots so far
+	warned    []string // the Warn lines of the controller
+}
+
+// recordWarnings keeps the Warn lines of the controller.
+type recordWarnings struct{ app *fakeJovian }
+
+func (recordWarnings) Levels() []log.Level { return []log.Level{log.WarnLevel} }
+
+func (h recordWarnings) Fire(e *log.Entry) error {
+	h.app.mu.Lock()
+	defer h.app.mu.Unlock()
+	h.app.warned = append(h.app.warned, e.Message)
+	return nil
 }
 
 func newFakeJovian(t *testing.T) *fakeJovian {
@@ -96,6 +110,7 @@ func (app *fakeJovian) controller(build jcom.StorageAccessProtocolType) *Control
 	app.t.Cleanup(func() { jcom.PluginProtocol = saved })
 	l := log.New()
 	l.SetOutput(io.Discard)
+	l.AddHook(recordWarnings{app})
 	le := l.WithField("test", app.t.Name())
 	var d jdrvr.CSIDriver
 	var err error
@@ -135,8 +150,15 @@ func (app *fakeJovian) search(r applianceRequest) (int, interface{}) {
 		app.t.Errorf("a search without per_page=0: %s", r)
 	}
 	want := strings.ToLower(r.Query.Get("search"))
+	if want == "" {
+		app.t.Errorf("an empty search: %s", r)
+	}
+	app.mu.Lock()
+	app.searches++
+	pool := app.snapshots
+	app.mu.Unlock()
 	entries := []object{}
-	for _, s := range app.snapshots {
+	for _, s := range pool {
 		if strings.Contains(strings.ToLower(s["name"].(string)), want) {
 			entries = append(entries, s)
 		}
@@ -159,4 +181,57 @@ func noContent(applianceRequest) (int, interface{}) { return 204, nil }
 // searchFor is the line of a search of the pool for name.
 func searchFor(name string) string {
 	return "GET " + api + "/snapshots?search=" + url.QueryEscape(name) + "&per_page=0"
+}
+
+// pages answers a list request from entries, page by page, as JovianDSS
+// does.
+func pages(entries func() []object) func(r applianceRequest) (int, interface{}) {
+	return func(r applianceRequest) (int, interface{}) {
+		all := entries()
+		page, _ := strconv.Atoi(r.Query.Get("page"))
+		per, err := strconv.Atoi(r.Query.Get("per_page"))
+		if err != nil || per <= 0 {
+			per = 10
+		}
+		from := min(page*per, len(all))
+		to := min(from+per, len(all))
+		return 200, data(object{"results": len(all), "entries": append([]object{}, all[from:to]...)})
+	}
+}
+
+// volumeEntry is a zvol as JovianDSS gives it, in a list and read by name:
+// of 1 GiB and a block size of 64 KiB, and a clone of origin, in the form
+// <pool>/<volume>@<snapshot>, when origin is not "".
+func volumeEntry(name, origin string) object {
+	v := object{"name": name, "volsize": "1073741824", "volblocksize": "65536", "is_clone": origin != "",
+		"guid": "guid-" + name, "default_scsi_id": "scsi-" + name, "origin": nil}
+	if origin != "" {
+		v["origin"] = origin
+	}
+	return v
+}
+
+// volumeRead answers the read of a volume with entry.
+func volumeRead(entry object) func(applianceRequest) (int, interface{}) {
+	return func(applianceRequest) (int, interface{}) { return 200, data(entry) }
+}
+
+// snapshotRead answers the read of a zvol snapshot by its name.
+func snapshotRead(applianceRequest) (int, interface{}) {
+	return 200, data(object{"volsize": "1073741824", "creation": "2026-11-04 23:41:00"})
+}
+
+// missing answers 404 without an error body, as JovianDSS answers the
+// read of a volume or of a snapshot that does not exist.
+func missing(applianceRequest) (int, interface{}) { return 404, nil }
+
+func created(applianceRequest) (int, interface{}) { return 201, nil }
+
+// warnings returns the Warn lines so far and forgets them.
+func (app *fakeJovian) warnings() []string {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	out := app.warned
+	app.warned = nil
+	return out
 }
