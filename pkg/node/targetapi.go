@@ -513,7 +513,7 @@ func (t *Target) StageVolume(ctx context.Context) error {
 		exec.Command("iscsiadm", "-m", "node", "-p", t.Portal, "-T", t.Iqn, "--logout").Run()
 		exec.Command("iscsiadm", "-m", "node", "-p", t.Portal, "-T", t.Iqn, "-o", "delete").Run()
 		msg := fmt.Sprintf("iscsi: failed to attach disk: Error: %s (%v)", string(out), err)
-		return status.Errorf(codes.Internal, msg)
+		return status.Error(codes.Internal, msg)
 	}
 
 	if exist := waitForPathToExist(&devicePath, 10, t.TProtocol); !exist {
@@ -521,7 +521,7 @@ func (t *Target) StageVolume(ctx context.Context) error {
 		//t.ClearChapCred()
 		exec.Command("iscsiadm", "-m", "node", "-p", t.Portal, "-T", t.Iqn, "-o", "delete").Run()
 		msg := "Could not attach disk: Timeout after 10s"
-		return status.Errorf(codes.Internal, msg)
+		return status.Error(codes.Internal, msg)
 	}
 
 	return nil
