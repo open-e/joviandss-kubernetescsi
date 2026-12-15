@@ -116,9 +116,18 @@ func (np *NodePlugin) NodeStageVolume(
 	var exists bool
 
 	if exists, err = mount.PathExists(req.GetStagingTargetPath()); err != nil {
-		msg = fmt.Sprintf("Staging target path %s error: %s", req.GetStagingTargetPath(), err.Error())
-		l.Warn(msg)
-		return nil, status.Error(codes.Internal, msg)
+		// A stale XFS mount answers this check with an I/O error. The iSCSI
+		// build takes an error that IsCorruptedMnt recognises as a path that
+		// exists, so that its stage sees the stale mount and asks the path
+		// again (question 103). The NFS build is left as it is.
+		if jcom.PluginProtocol == jcom.ISCSI && mount.IsCorruptedMnt(err) {
+			l.Warnf("Staging target path %s is a corrupted mount: %s", req.GetStagingTargetPath(), err.Error())
+			exists = true
+		} else {
+			msg = fmt.Sprintf("Staging target path %s error: %s", req.GetStagingTargetPath(), err.Error())
+			l.Warn(msg)
+			return nil, status.Error(codes.Internal, msg)
+		}
 	}
 
 	// Some activity are taking place with target staging path

@@ -18,8 +18,10 @@ under the License.
 package node
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,7 +35,8 @@ import (
 	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 )
 
-// StageVolume discovers iscsi target and attachs it
+// ISCSiStageVolume logs in to the iSCSI target and mounts its device at the
+// staging path. It answers success only when the device is mounted.
 func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) error {
 	// Scan for targets
 	l := jcom.LFC(ctx)
@@ -78,40 +81,54 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 		lun = "0"
 	}
 
+	// A staging path that holds the volume's mount already answers OK and
+	// runs no command, a repeat of a stage that succeeded among them
+	// (question 100). A stale mount of the volume is unmounted first
+	// (question 103).
+	var portals []string
+	for _, addr := range addrs {
+		portals = append(portals, addr+":"+port)
+	}
+	staged, err := np.checkStagingPath(filepath.Clean(req.GetStagingTargetPath()), portals, iqn, lun)
+	if err != nil {
+		l.Error(err.Error())
+		return err
+	}
+	if staged {
+		l.Debugf("Staging path %s holds the volume's mount already", req.GetStagingTargetPath())
+		return nil
+	}
+
+	// lastErr is the last command that failed, with its output. The stage
+	// answers it when no address of the target logs in.
+	var lastErr error
+
 	for _, addr := range addrs {
 
 		fullPortal := addr + ":" + port
 
-		_, err := exec.Command("iscsiadm", "-m", "discovery", "-p", fullPortal, "-t", iqn, "-o", "new").Output()
-		if err != nil {
-			l.Warnf("Unable to discover target record for target  %s error: %s", iqn, err.Error())
-			continue
-			// msg := fmt.Sprintf("Unable to discover target record for target  %s error: %s", iqn, err.Error())
-			// return errors.New(msg)
-		}
-
-		_, err = exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "new").Output()
-		if err != nil {
-			l.Warnf("Unable to create target record for target  %s error: %s", iqn, err.Error())
+		if _, err := iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "-o", "new"); err != nil {
+			l.Warnf("Unable to create target record for target %s: %s", iqn, err.Error())
+			lastErr = err
 			continue
 			// msg := fmt.Sprintf("Unable to create target record for target  %s error: %s", iqn, err.Error())
 			// return errors.New(msg)
 		}
 
-		out, err := exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--login").Output()
-		if err != nil {
+		if _, err := iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "--login"); err != nil {
 			// t.ClearChapCred()
-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete").Run()
-			l.Warnf("Unable to togin into target %s error: %s (%v)", iqn, out, err.Error())
+			iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete")
+			l.Warnf("Unable to log in to target %s: %s", iqn, err.Error())
+			lastErr = err
 			continue
 			// msg := fmt.Sprintf("Unable to togin into target %s error: %s (%v)", iqn, out, err.Error())
 			// return status.Errorf(codes.Internal, msg)
 		}
 
 		devicePath := strings.Join([]string{deviceIPPath, fullPortal, "iscsi", iqn, "lun", lun}, "-")
-		if err = FormatMountVolume(ctx, *req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "--logout").Run()
-			exec.Command("iscsiadm", "-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete").Run()
+		if err := FormatMountVolume(ctx, *req.GetVolumeCapability(), devicePath, req.GetStagingTargetPath()); err != nil {
+			iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "--logout")
+			iscsiadm("-m", "node", "-p", fullPortal, "-T", iqn, "-o", "delete")
 			msg := fmt.Sprintf("Failure in disk attaching procedure, err %s", err.Error())
 			l.Error(msg)
 			return status.Errorf(codes.Internal, msg)
@@ -119,7 +136,33 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 		return nil
 	}
 
-	return nil
+	// No address logged in: nothing is mounted at the staging path, so the
+	// stage must not answer success.
+	msg := fmt.Sprintf("No address of target %s logged in, last failure: %s", iqn, lastErr.Error())
+	l.Error(msg)
+	return status.Error(codes.Internal, msg)
+}
+
+// iscsiadm runs iscsiadm with args, and returns what it printed. Its error
+// names the command, wraps the error of the run, so that iscsiadmExitCode
+// finds the exit status, and holds what the command printed. An iscsiadm that
+// cannot be run at all fails the same way.
+func iscsiadm(args ...string) ([]byte, error) {
+	out, err := exec.Command("iscsiadm", args...).CombinedOutput()
+	if err != nil {
+		return out, fmt.Errorf("iscsiadm %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return out, nil
+}
+
+// iscsiadmExitCode returns the exit status in an error of iscsiadm, and -1
+// when the error holds none, as when iscsiadm could not be run.
+func iscsiadmExitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
 }
 
 // StageVolume discovers iscsi target and attachs it
