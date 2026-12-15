@@ -69,17 +69,12 @@ var supportedControllerCapabilities = []csi.ControllerServiceCapability_RPC_Type
 	// csi.ControllerServiceCapability_RPC_PUBLISH_READONLY,
 }
 
-// TODO: check https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
-//
-//	and extend supported volume modes
-var supportedVolumeCapabilities = []csi.VolumeCapability_AccessMode_Mode{
-	// VolumeCapability_AccessMode_UNKNOWN,
-	csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER,
-	csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY,
-	// csi.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY,
-	// VolumeCapability_AccessMode_MULTI_NODE_SINGLE_WRITER,
-	// VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER,
-
+// defaultVolumeCapability is checked in place of a capability with neither
+// an access type nor an access mode, and of a request without capabilities,
+// in ValidateVolumeCapabilities (question 31).
+var defaultVolumeCapability = &csi.VolumeCapability{
+	AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+	AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
 }
 
 // ControllerPlugin provides CSI controller plugin interface
@@ -98,7 +93,6 @@ type ControllerPlugin struct {
 
 	// TODO: add iscsi endpoint
 	// iscsiEndpoint    []*rest.StorageInterface
-	vCap []*csi.VolumeCapability
 }
 
 // The rule for the name of an iSCSI target: lower case only, which the
@@ -543,10 +537,20 @@ func (cp *ControllerPlugin) CreateVolume(ctx context.Context, req *csi.CreateVol
 		return nil, err
 	}
 
-	// TODO: process volume capabilities
 	caps := req.GetVolumeCapabilities()
-	if caps == nil {
+	if len(caps) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities missing in request")
+	}
+	for i, c := range caps {
+		if jcom.NoAccessType(c) {
+			return nil, status.Errorf(codes.InvalidArgument, "Volume capability %d has no access type: one of mount and block is required", i)
+		}
+	}
+	// The capabilities are checked against the build's list before the
+	// volume is looked for: a list that the build does not support makes
+	// no volume and no clone (question 150).
+	if reason := jcom.UnsupportedCapabilities(caps); reason != "" {
+		return nil, status.Errorf(codes.InvalidArgument, "Volume capabilities are not supported: %s", reason)
 	}
 	if err = sourceIDRefused(req.GetVolumeContentSource()); err != nil {
 		return nil, err
@@ -1008,6 +1012,8 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
 		return nil, status.Error(codes.InvalidArgument, "Node ID missing in request")
 	case req.GetVolumeCapability() == nil:
 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities missing in request")
+	case jcom.NoAccessType(req.GetVolumeCapability()):
+		return nil, status.Error(codes.InvalidArgument, "Volume capability has no access type: one of mount and block is required")
 	case st == jcom.IDNotOurs:
 		return nil, status.Errorf(codes.NotFound, "Volume %q not found: the plugin makes no such ID", req.GetVolumeId())
 	case st == jcom.IDBadForm:
@@ -1021,6 +1027,12 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
 	if false == cp.capSupported(csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME) {
 		err = status.Errorf(codes.Internal, "Capability is not supported.")
 		return nil, err
+	}
+
+	// the capability is checked against the build's list before the driver
+	// is called (question 84)
+	if reason := jcom.UnsupportedCapability(req.GetVolumeCapability()); reason != "" {
+		return nil, status.Errorf(codes.InvalidArgument, "Volume capability is not supported: %s", reason)
 	}
 
 	//////////////////////////////////////////////////////////////////////////////
@@ -1103,7 +1115,6 @@ func (cp *ControllerPlugin) ValidateVolumeCapabilities(ctx context.Context, req 
 	})
 
 	ctx = jcom.WithLogger(ctx, l)
-	supported := true
 
 	vd, st := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId())
 	if st == jcom.IDNotOurs {
@@ -1122,38 +1133,41 @@ func (cp *ControllerPlugin) ValidateVolumeCapabilities(ctx context.Context, req 
 		return nil, status.Error(codes.Internal, fmt.Sprintf("Unable to verify volume %s because of %s ", vd.Name(), rErr.Error()))
 	}
 
+	// A capability without an access mode keeps its access type and is
+	// checked with the access mode SINGLE_NODE_WRITER. A request without
+	// capabilities, and a capability with neither, are checked as the
+	// default volume capability (question 31).
 	vcap := req.GetVolumeCapabilities()
-
-	if vcap == nil {
-		return nil, status.Error(codes.InvalidArgument, "Volume capabilities where not specified")
+	if len(vcap) == 0 {
+		vcap = []*csi.VolumeCapability{defaultVolumeCapability}
 	}
-
+	checked := make([]*csi.VolumeCapability, 0, len(vcap))
 	for _, c := range vcap {
-		m := c.GetAccessMode()
-		pass := false
-		for _, mode := range supportedVolumeCapabilities {
-			if mode == m.Mode {
-				pass = true
+		if c.GetAccessMode() == nil {
+			if jcom.NoAccessType(c) {
+				c = defaultVolumeCapability
+			} else {
+				c = &csi.VolumeCapability{
+					AccessType: c.GetAccessType(),
+					AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
+				}
 			}
 		}
-		if pass == false {
-			supported = false
-			break
-		}
+		checked = append(checked, c)
 	}
-
-	if supported != true {
-	}
-
-	vCtx := req.GetVolumeContext()
-	if vcap == nil {
-		return nil, status.Error(codes.InvalidArgument, "Volume context where not specified")
+	// Nothing is confirmed when the build does not support the list, and
+	// the message names the first capability or the file system types it
+	// does not support (question 150).
+	if reason := jcom.UnsupportedCapabilities(checked); reason != "" {
+		return &csi.ValidateVolumeCapabilitiesResponse{
+			Message: fmt.Sprintf("Volume capabilities are not supported: %s", reason),
+		}, nil
 	}
 
 	resp := &csi.ValidateVolumeCapabilitiesResponse{
 		Confirmed: &csi.ValidateVolumeCapabilitiesResponse_Confirmed{
-			VolumeCapabilities: cp.vCap,
-			VolumeContext:      vCtx,
+			VolumeCapabilities: checked,
+			VolumeContext:      req.GetVolumeContext(),
 		},
 	}
 
@@ -1162,18 +1176,17 @@ func (cp *ControllerPlugin) ValidateVolumeCapabilities(ctx context.Context, req 
 
 // ControllerExpandVolume expands capacity of given volume
 func (cp *ControllerPlugin) ControllerExpandVolume(ctx context.Context, in *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
-	// TODO: implement expand volume functionality
-	return nil, status.Error(codes.Unimplemented, "")
+	return nil, status.Error(codes.Unimplemented, "ControllerExpandVolume is not supported: the plugin does not offer EXPAND_VOLUME")
 }
 
 // ControllerModifyVolume allows to change mutable key attributes of a volume
 func (cp *ControllerPlugin) ControllerModifyVolume(ctx context.Context, in *csi.ControllerModifyVolumeRequest) (*csi.ControllerModifyVolumeResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "")
+	return nil, status.Error(codes.Unimplemented, "ControllerModifyVolume is not supported: the plugin does not offer MODIFY_VOLUME")
 }
 
 // ControllerGetVolume provides current information about the volume
 func (cp *ControllerPlugin) ControllerGetVolume(ctx context.Context, in *csi.ControllerGetVolumeRequest) (*csi.ControllerGetVolumeResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "")
+	return nil, status.Error(codes.Unimplemented, "ControllerGetVolume is not supported: the plugin does not offer GET_VOLUME")
 }
 
 // GetCapacity gets storage capacity
@@ -1187,7 +1200,18 @@ func (cp *ControllerPlugin) GetCapacity(ctx context.Context, req *csi.GetCapacit
 
 	l.Debugf("Received get capacity request with context %+v", ctx)
 
-	// TODO: add capability check
+	// The capacity for capabilities that the build does not support is 0:
+	// the specification has the plugin report the capacity that can make a
+	// volume satisfying all of them, and no storage of the build makes such
+	// a volume (questions 94 and 150). An empty list restricts nothing.
+	if reason := jcom.UnsupportedCapabilities(req.GetVolumeCapabilities()); reason != "" {
+		l.Debugf("Volume capabilities are not supported: %s; the available capacity is 0", reason)
+		return &csi.GetCapacityResponse{
+			AvailableCapacity: 0,
+			MinimumVolumeSize: wrapperspb.Int64(minSupportedVolumeSize),
+		}, nil
+	}
+
 	pool, rErr := cp.d.GetPool(ctx, cp.pool)
 	if rErr != nil {
 		return nil, status.Error(codes.Internal, rErr.Error())
@@ -1215,12 +1239,16 @@ func (cp *ControllerPlugin) capSupported(c csi.ControllerServiceCapability_RPC_T
 	return false
 }
 
-// GetVolumeCapability volume related capabilities
+// GetVolumeCapability builds the capabilities that the command-line tool's
+// createVolume sends: a mount capability for each access mode, with no file
+// system type, so that CreateVolume finds the access type it requires and the
+// iSCSI build formats the volume as ext4 (question 152).
 func GetVolumeCapability(vcam []csi.VolumeCapability_AccessMode_Mode) []*csi.VolumeCapability {
 	var out []*csi.VolumeCapability
 	for _, c := range vcam {
 
 		vc := csi.VolumeCapability{
+			AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
 			AccessMode: &csi.VolumeCapability_AccessMode{Mode: c},
 		}
 
