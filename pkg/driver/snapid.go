@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"strings"
@@ -30,22 +29,9 @@ func NewSnapshotDescFromName(lid LunDesc, name string) *SnapshotDesc {
 
 	sd.ld = lid
 	sd.name = name
-
-	if len(name) <= 240 {
-		if allowedSymbolsRegexp.MatchString(name) && len(name) < 240 {
-			sd.sds = "sp_" + name
-		} else if bname := jcom.JBase32FromStr(name); len(bname) <= 240 {
-			sd.sds = "sb_" + bname
-		} else {
-			preID := []byte(name)
-			rawID := sha256.Sum256(preID)
-			sd.sds = fmt.Sprintf("ss_%X", rawID)
-		}
-	} else {
-		preID := []byte(name)
-		rawID := sha256.Sum256(preID)
-		sd.sds = fmt.Sprintf("ss_%X", rawID)
-	}
+	// the form depends on the CSI name alone: one CSI name gives one name
+	// on the appliance, on every volume
+	sd.sds = jcom.ApplianceName("s", name, jcom.MaxSnapshotName)
 	// TODO: reconsider using base64
 	sd.csiID = fmt.Sprintf("%s_%s",
 		sd.sds,
@@ -53,36 +39,15 @@ func NewSnapshotDescFromName(lid LunDesc, name string) *SnapshotDesc {
 	return &sd
 }
 
-// parseSDS take sds string as
+// parseSDS reads the name of a snapshot on the appliance: s_, sh_ or sx_,
+// of at most jcom.MaxReadName characters. A hash form gives no CSI name.
 func (sd *SnapshotDesc) parseSDS(sds string) error {
-	parts := strings.Split(sds, "_")
-
-	if len(parts) < 2 {
-		return status.Error(codes.InvalidArgument, fmt.Sprintf("Snapshot descriptor have bad format %s", sds))
+	name, _, err := jcom.CSINameOf("s", sds)
+	if err != nil {
+		return status.Errorf(codes.InvalidArgument, "Snapshot name %q is not read: %s", sds, err.Error())
 	}
-
 	sd.sds = sds
-
-	switch parts[0] {
-	// Volume name in plain form
-	case "sp":
-		sd.name = strings.Join(parts[1:], "")
-	case "sb":
-		if name, err := jcom.JBase32ToStr(strings.Join(parts[1:], "")); err != nil {
-			return err
-		} else {
-			sd.name = name
-		}
-	// Volume name, by default in sha512 hash
-	case "s":
-		sd.name = ""
-	// Volume name in form of sha512 hash
-	case "ss":
-		sd.name = ""
-	default:
-		return status.Error(codes.InvalidArgument, fmt.Sprintf("Unable to identify type of snapshot naming %s", sds))
-	}
-
+	sd.name = name
 	return nil
 }
 

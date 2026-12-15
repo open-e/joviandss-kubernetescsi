@@ -16,7 +16,7 @@ var (
 
 	hasChildren = func(fakeRequest) (int, interface{}) {
 		return 500, appError(zfsCmdError, 1000,
-			"cannot destroy 'Pool-0/vp_a': volume has children\nuse '-r' to destroy the following datasets:\nPool-0/vp_a@sp_1")
+			"cannot destroy 'Pool-0/v_a': volume has children\nuse '-r' to destroy the following datasets:\nPool-0/v_a@s_1")
 	}
 	zvolHasClones = func(fakeRequest) (int, interface{}) {
 		return 500, appError("opene.storage.zfs.zfs.ZfsOeError", -1,
@@ -24,11 +24,11 @@ var (
 	}
 	snapshotHasClones = func(fakeRequest) (int, interface{}) {
 		return 500, appError(zfsCmdError, 1000,
-			"cannot destroy 'Pool-0/vp_a@sp_1': snapshot has dependent clones\nuse '-R' to destroy the following datasets:\nPool-0/sp_1")
+			"cannot destroy 'Pool-0/v_a@s_1': snapshot has dependent clones\nuse '-R' to destroy the following datasets:\nPool-0/s_1")
 	}
 	notFound = func(fakeRequest) (int, interface{}) {
 		return 500, appError("zfslib.zfsapi.resources.ZfsResourceError", 1,
-			"Zfs resource: Pool-0/vp_a not found in this collection.")
+			"Zfs resource: Pool-0/v_a not found in this collection.")
 	}
 	somethingNew = func(fakeRequest) (int, interface{}) {
 		return 500, appError("builtins.RuntimeError", -1, "something no recording shows")
@@ -37,7 +37,7 @@ var (
 
 func volumeA(t *testing.T) *VolumeDesc {
 	t.Helper()
-	vd, err := NewVolumeDescFromVDS("vp_a")
+	vd, err := NewVolumeDescFromVDS("v_a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,9 +62,9 @@ func lines(reqs []fakeRequest) (out []string) {
 }
 
 const (
-	volA      = pool0 + "/volumes/vp_a"
+	volA      = pool0 + "/volumes/v_a"
 	volASnaps = volA + "/snapshots"
-	nasA      = pool0 + "/nas-volumes/vp_a"
+	nasA      = pool0 + "/nas-volumes/v_a"
 	nasASnaps = nasA + "/snapshots"
 	firstPage = "?page=0&per_page=100"
 )
@@ -111,10 +111,10 @@ func TestISCSIDeleteVolumeAfterTheCleanup(t *testing.T) {
 			return 204, nil
 		})
 		app.on("GET", volASnaps, pages(func() []object {
-			return []object{snapshotObject("vp_a", "vp_clone", jrest.SnapshotParentVolume)}
+			return []object{snapshotObject("v_a", "v_clone", jrest.SnapshotParentVolume)}
 		}))
-		app.on("GET", volASnaps+"/vp_clone/clones", func(fakeRequest) (int, interface{}) { return 200, data([]object{}) })
-		app.on("DELETE", volASnaps+"/vp_clone", noContent)
+		app.on("GET", volASnaps+"/v_clone/clones", func(fakeRequest) (int, interface{}) { return 200, data([]object{}) })
+		app.on("DELETE", volASnaps+"/v_clone", noContent)
 
 		if err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err != nil {
 			t.Errorf("%s: %s", what, err.Error())
@@ -123,8 +123,8 @@ func TestISCSIDeleteVolumeAfterTheCleanup(t *testing.T) {
 		want := []string{
 			"DELETE " + volA,
 			"GET " + volASnaps + firstPage,
-			"GET " + volASnaps + "/vp_clone/clones",
-			"DELETE " + volASnaps + "/vp_clone",
+			"GET " + volASnaps + "/v_clone/clones",
+			"DELETE " + volASnaps + "/v_clone",
 			"DELETE " + volA,
 		}
 		if got := lines(reqs); !reflect.DeepEqual(got, want) {
@@ -144,25 +144,25 @@ func TestISCSIDeleteVolumeWithSnapshots(t *testing.T) {
 	app.on("DELETE", volA, hasChildren)
 	app.on("GET", volASnaps, pages(func() []object {
 		return []object{
-			snapshotObject("vp_a", "sp_1", jrest.SnapshotParentVolume),
-			snapshotObject("vp_a", "vp_clone", jrest.SnapshotParentVolume),
-			snapshotObject("vp_a", "auto-0001", jrest.SnapshotParentVolume),
+			snapshotObject("v_a", "s_1", jrest.SnapshotParentVolume),
+			snapshotObject("v_a", "v_clone", jrest.SnapshotParentVolume),
+			snapshotObject("v_a", "auto-0001", jrest.SnapshotParentVolume),
 		}
 	}))
-	app.on("GET", volASnaps+"/vp_clone/clones", func(fakeRequest) (int, interface{}) {
-		return 200, data([]object{{"name": "vp_clone", "full_name": "Pool-0/vp_clone", "is_clone": true}})
+	app.on("GET", volASnaps+"/v_clone/clones", func(fakeRequest) (int, interface{}) {
+		return 200, data([]object{{"name": "v_clone", "full_name": "Pool-0/v_clone", "is_clone": true}})
 	})
 
 	err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t))
 	if err == nil || err.GetCode() != jrest.RestErrorResourceBusy {
 		t.Fatalf("a volume with snapshots: error %v, want the code %d", err, jrest.RestErrorResourceBusy)
 	}
-	for _, name := range []string{"sp_1", "vp_clone", "auto-0001"} {
+	for _, name := range []string{"s_1", "v_clone", "auto-0001"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("the error %q does not name %s", err.Error(), name)
 		}
 	}
-	want := []string{"DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/vp_clone/clones"}
+	want := []string{"DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/v_clone/clones"}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the requests %q, want %q: no snapshot deleted, the volume's delete not sent again", got, want)
 	}
@@ -175,14 +175,14 @@ func TestISCSICleanupDeletesNothingWithoutTheClones(t *testing.T) {
 	d := app.iscsi()
 	app.on("DELETE", volA, hasChildren)
 	app.on("GET", volASnaps, pages(func() []object {
-		return []object{snapshotObject("vp_a", "vp_clone", jrest.SnapshotParentVolume)}
+		return []object{snapshotObject("v_a", "v_clone", jrest.SnapshotParentVolume)}
 	}))
-	app.on("GET", volASnaps+"/vp_clone/clones", somethingNew)
+	app.on("GET", volASnaps+"/v_clone/clones", somethingNew)
 
 	if err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err == nil {
 		t.Fatal("the delete succeeded")
 	}
-	want := []string{"DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/vp_clone/clones"}
+	want := []string{"DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/v_clone/clones"}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the requests %q, want %q", got, want)
 	}
@@ -192,11 +192,11 @@ func TestISCSICleanupDeletesNothingWithoutTheClones(t *testing.T) {
 // NFS driver looks first: a NAS volume that has a snapshot, a CSI snapshot
 // or one the plugin did not make, is not deleted, and no delete is sent.
 func TestNFSDeleteVolumeWithSnapshotsSendsNoDelete(t *testing.T) {
-	for _, snapshot := range []string{"sp_1", "auto-0001"} {
+	for _, snapshot := range []string{"s_1", "auto-0001"} {
 		app := newFakeAppliance(t)
 		d := app.nfs()
 		app.on("GET", nasASnaps, pages(func() []object {
-			return []object{snapshotObject("vp_a", snapshot, jrest.SnapshotParentNASVolume)}
+			return []object{snapshotObject("v_a", snapshot, jrest.SnapshotParentNASVolume)}
 		}))
 		err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t))
 		if err == nil || err.GetCode() != jrest.RestErrorResourceBusy || !strings.Contains(err.Error(), snapshot) {
@@ -217,10 +217,10 @@ func TestNFSDeleteVolumeAndItsIntermediateSnapshot(t *testing.T) {
 	d := app.nfs()
 	clones := []object{}
 	app.on("GET", nasASnaps, pages(func() []object {
-		return []object{snapshotObject("vp_a", "vp_clone", jrest.SnapshotParentNASVolume)}
+		return []object{snapshotObject("v_a", "v_clone", jrest.SnapshotParentNASVolume)}
 	}))
-	app.on("GET", nasASnaps+"/vp_clone/clones", func(fakeRequest) (int, interface{}) { return 200, data(clones) })
-	app.on("DELETE", nasASnaps+"/vp_clone", noContent)
+	app.on("GET", nasASnaps+"/v_clone/clones", func(fakeRequest) (int, interface{}) { return 200, data(clones) })
+	app.on("DELETE", nasASnaps+"/v_clone", noContent)
 	app.on("DELETE", nasA, noContent)
 
 	if err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err != nil {
@@ -228,26 +228,26 @@ func TestNFSDeleteVolumeAndItsIntermediateSnapshot(t *testing.T) {
 	}
 	want := []string{
 		"GET " + nasASnaps + firstPage,
-		"GET " + nasASnaps + "/vp_clone/clones",
-		"DELETE " + nasASnaps + "/vp_clone",
+		"GET " + nasASnaps + "/v_clone/clones",
+		"DELETE " + nasASnaps + "/v_clone",
 		"DELETE " + nasA,
 	}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the requests %q, want %q", got, want)
 	}
 
-	clones = []object{{"name": "vp_clone"}}
+	clones = []object{{"name": "v_clone"}}
 	err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t))
-	if err == nil || err.GetCode() != jrest.RestErrorResourceBusy || !strings.Contains(err.Error(), "vp_clone") {
+	if err == nil || err.GetCode() != jrest.RestErrorResourceBusy || !strings.Contains(err.Error(), "v_clone") {
 		t.Errorf("a NAS volume whose intermediate snapshot has a clone: error %v", err)
 	}
-	want = []string{"GET " + nasASnaps + firstPage, "GET " + nasASnaps + "/vp_clone/clones"}
+	want = []string{"GET " + nasASnaps + firstPage, "GET " + nasASnaps + "/v_clone/clones"}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the requests %q, want %q: nothing deleted", got, want)
 	}
 
 	// the clones cannot be read: nothing is deleted
-	app.on("GET", nasASnaps+"/vp_clone/clones", somethingNew)
+	app.on("GET", nasASnaps+"/v_clone/clones", somethingNew)
 	if err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err == nil {
 		t.Error("the delete succeeded although the clones could not be read")
 	}
@@ -272,7 +272,7 @@ func TestNFSDeleteVolume(t *testing.T) {
 
 	// gone: the list of its snapshots answers 404, and so does the delete
 	app.on("GET", nasASnaps, func(fakeRequest) (int, interface{}) {
-		return 404, appError("opene.exceptions.ItemNotFoundError", -1, "Resource Pool-0/vp_a not found.")
+		return 404, appError("opene.exceptions.ItemNotFoundError", -1, "Resource Pool-0/v_a not found.")
 	})
 	app.on("DELETE", nasA, notFound)
 	if err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err != nil {
@@ -296,11 +296,11 @@ func TestNFSDeleteVolume(t *testing.T) {
 // failure the plugin does not know is not "busy".
 func TestISCSIDeleteSnapshotCloneDeleteErrors(t *testing.T) {
 	vd := volumeA(t)
-	sd, err := NewSnapshotDescFromSDS(vd, "sp_1")
+	sd, err := NewSnapshotDescFromSDS(vd, "s_1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := volASnaps + "/sp_1"
+	snap := volASnaps + "/s_1"
 	for _, c := range []struct {
 		what        string
 		cloneDelete func(fakeRequest) (int, interface{})
@@ -316,9 +316,9 @@ func TestISCSIDeleteSnapshotCloneDeleteErrors(t *testing.T) {
 		d := app.iscsi()
 		app.on("DELETE", snap, snapshotHasClones)
 		app.on("GET", snap+"/clones", func(fakeRequest) (int, interface{}) {
-			return 200, data([]object{{"name": "sp_1", "full_name": "Pool-0/sp_1", "is_clone": true}})
+			return 200, data([]object{{"name": "s_1", "full_name": "Pool-0/s_1", "is_clone": true}})
 		})
-		app.on("DELETE", snap+"/clones/sp_1", c.cloneDelete)
+		app.on("DELETE", snap+"/clones/s_1", c.cloneDelete)
 
 		rerr := d.DeleteSnapshot(app.ctx, "Pool-0", vd, sd)
 		if rerr == nil || rerr.GetCode() != c.code {
@@ -329,7 +329,7 @@ func TestISCSIDeleteSnapshotCloneDeleteErrors(t *testing.T) {
 			t.Errorf("%s: the error is %q", c.what, rerr.Error())
 		}
 		reqs := app.sent()
-		want := []string{"DELETE " + snap, "GET " + snap + "/clones", "DELETE " + snap + "/clones/sp_1"}
+		want := []string{"DELETE " + snap, "GET " + snap + "/clones", "DELETE " + snap + "/clones/s_1"}
 		if got := lines(reqs); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: the requests %q, want %q", c.what, got, want)
 		}
@@ -347,38 +347,38 @@ func TestNFSCreateVolumeWithAnExistingShare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "Pool-0/vp_a/vp_a"
+	path := "Pool-0/v_a/v_a"
 	app.on("POST", pool0+"/nas-volumes", func(fakeRequest) (int, interface{}) {
-		return 500, appError("zfslib.zfsapi.resources.ZfsResourceError", 5, "Resource Pool-0/vp_a already exists.")
+		return 500, appError("zfslib.zfsapi.resources.ZfsResourceError", 5, "Resource Pool-0/v_a already exists.")
 	})
 	app.on("POST", "/api/v4/shares", func(fakeRequest) (int, interface{}) {
-		return 409, appError("", 1, "Share vp_a already exists.")
+		return 409, appError("", 1, "Share v_a already exists.")
 	})
-	app.on("GET", "/api/v4/shares/vp_a", func(fakeRequest) (int, interface{}) {
-		return 200, data(object{"name": "vp_a", "path": path})
+	app.on("GET", "/api/v4/shares/v_a", func(fakeRequest) (int, interface{}) {
+		return 200, data(object{"name": "v_a", "path": path})
 	})
 
 	if err := d.CreateVolume(app.ctx, "Pool-0", nvd, 0, 0); err != nil {
 		t.Fatalf("a repeated create: %s", err.Error())
 	}
 	reqs := app.sent()
-	want := []string{"POST " + pool0 + "/nas-volumes", "POST /api/v4/shares", "GET /api/v4/shares/vp_a"}
+	want := []string{"POST " + pool0 + "/nas-volumes", "POST /api/v4/shares", "GET /api/v4/shares/v_a"}
 	if got := lines(reqs); !reflect.DeepEqual(got, want) {
 		t.Errorf("the requests %q, want %q", got, want)
 	}
-	if reqs[1].Body["path"] != path || reqs[1].Body["name"] != "vp_a" {
+	if reqs[1].Body["path"] != path || reqs[1].Body["name"] != "v_a" {
 		t.Errorf("the share create sent the name %v and the path %v", reqs[1].Body["name"], reqs[1].Body["path"])
 	}
 
 	path = "Pool-0/another/dir"
 	rerr := d.CreateVolume(app.ctx, "Pool-0", nvd, 0, 0)
 	if rerr == nil || rerr.GetCode() != jrest.RestErrorResourceExists ||
-		!strings.Contains(rerr.Error(), "Pool-0/another/dir") || !strings.Contains(rerr.Error(), "Pool-0/vp_a/vp_a") {
+		!strings.Contains(rerr.Error(), "Pool-0/another/dir") || !strings.Contains(rerr.Error(), "Pool-0/v_a/v_a") {
 		t.Errorf("a share of that name with another path: error %v", rerr)
 	}
 
 	// the share cannot be read: the create fails with that error
-	app.on("GET", "/api/v4/shares/vp_a", somethingNew)
+	app.on("GET", "/api/v4/shares/v_a", somethingNew)
 	if rerr := d.CreateVolume(app.ctx, "Pool-0", nvd, 0, 0); rerr == nil || rerr.GetCode() != jrest.RestErrorFailureUnknown {
 		t.Errorf("a share that cannot be read: error %v", rerr)
 	}
@@ -388,16 +388,17 @@ func TestNFSCreateVolumeWithAnExistingShare(t *testing.T) {
 // of the plugin. A name that only starts with "v" is not one.
 func TestIsIntermediate(t *testing.T) {
 	for name, want := range map[string]bool{
-		"vp_pvc-1":          true,
-		"vb_ORSXG5A-":       true,
-		"vs_9F86D081884C7D": true,
+		"v_pvc-1":         true,
+		"vh_a_b_MEXGE---": true,
+		"vx_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08": true,
 		"v_legacy":          true,
 		"v2-before-upgrade": false,
 		"vault":             false,
 		"v":                 false,
 		"vx_1":              false,
-		"vb_!!!":            false,
-		"sp_1":              false,
+		"vh_!!!":            false,
+		"vp_pvc-1":          false,
+		"s_1":               false,
 		"auto-0001":         false,
 		"":                  false,
 	} {
@@ -417,8 +418,8 @@ func TestCleanupLeavesSnapshotsThePluginDidNotMake(t *testing.T) {
 	app.on("DELETE", volA, hasChildren)
 	app.on("GET", volASnaps, pages(func() []object {
 		return []object{
-			snapshotObject("vp_a", byHand[0], jrest.SnapshotParentVolume),
-			snapshotObject("vp_a", byHand[1], jrest.SnapshotParentVolume),
+			snapshotObject("v_a", byHand[0], jrest.SnapshotParentVolume),
+			snapshotObject("v_a", byHand[1], jrest.SnapshotParentVolume),
 		}
 	}))
 	err := app.iscsi().DeleteVolume(app.ctx, "Pool-0", volumeA(t))
@@ -438,13 +439,13 @@ func TestCleanupLeavesSnapshotsThePluginDidNotMake(t *testing.T) {
 	app = newFakeAppliance(t)
 	app.on("GET", nasASnaps, pages(func() []object {
 		return []object{
-			snapshotObject("vp_a", byHand[0], jrest.SnapshotParentNASVolume),
-			snapshotObject("vp_a", "sp_1", jrest.SnapshotParentNASVolume),
+			snapshotObject("v_a", byHand[0], jrest.SnapshotParentNASVolume),
+			snapshotObject("v_a", "s_1", jrest.SnapshotParentNASVolume),
 		}
 	}))
 	err = app.nfs().DeleteVolume(app.ctx, "Pool-0", volumeA(t))
 	if err == nil || err.GetCode() != jrest.RestErrorResourceBusy ||
-		!strings.Contains(err.Error(), byHand[0]) || !strings.Contains(err.Error(), "sp_1") {
+		!strings.Contains(err.Error(), byHand[0]) || !strings.Contains(err.Error(), "s_1") {
 		t.Errorf("NFS: error %v, want one of the code %d that names both snapshots", err, jrest.RestErrorResourceBusy)
 	}
 	if got := app.seen(); !reflect.DeepEqual(got, []string{"GET " + nasASnaps + firstPage}) {
@@ -455,7 +456,7 @@ func TestCleanupLeavesSnapshotsThePluginDidNotMake(t *testing.T) {
 // snapshotGone is the reply to a request for a snapshot that is not there.
 var snapshotGone = func(fakeRequest) (int, interface{}) {
 	return 500, appError("zfslib.zfsapi.resources.ZfsResourceError", 1,
-		"Zfs resource: Pool-0/vp_a@vp_clone not found in this collection.")
+		"Zfs resource: Pool-0/v_a@v_clone not found in this collection.")
 }
 
 // An intermediate snapshot that goes away while the cleanup runs is in the
@@ -465,7 +466,7 @@ var snapshotGone = func(fakeRequest) (int, interface{}) {
 func TestCleanupWhenASnapshotGoesAwayMeanwhile(t *testing.T) {
 	both := func(kind int) func() []object {
 		return func() []object {
-			return []object{snapshotObject("vp_a", "vp_clone", kind), snapshotObject("vp_a", "sp_1", kind)}
+			return []object{snapshotObject("v_a", "v_clone", kind), snapshotObject("v_a", "s_1", kind)}
 		}
 	}
 	noClones := func(fakeRequest) (int, interface{}) { return 200, data([]object{}) }
@@ -477,11 +478,11 @@ func TestCleanupWhenASnapshotGoesAwayMeanwhile(t *testing.T) {
 		// NFS: the volume has a CSI snapshot left, so no delete of the volume
 		app := newFakeAppliance(t)
 		app.on("GET", nasASnaps, pages(both(jrest.SnapshotParentNASVolume)))
-		app.on("GET", nasASnaps+"/vp_clone/clones", replies[0])
-		app.on("DELETE", nasASnaps+"/vp_clone", replies[1])
+		app.on("GET", nasASnaps+"/v_clone/clones", replies[0])
+		app.on("DELETE", nasASnaps+"/v_clone", replies[1])
 		err := app.nfs().DeleteVolume(app.ctx, "Pool-0", volumeA(t))
-		if err == nil || err.GetCode() != jrest.RestErrorResourceBusy || !strings.Contains(err.Error(), "sp_1") {
-			t.Errorf("NFS, %s: error %v, want one of the code %d that names sp_1", what, err, jrest.RestErrorResourceBusy)
+		if err == nil || err.GetCode() != jrest.RestErrorResourceBusy || !strings.Contains(err.Error(), "s_1") {
+			t.Errorf("NFS, %s: error %v, want one of the code %d that names s_1", what, err, jrest.RestErrorResourceBusy)
 		}
 		for _, line := range app.seen() {
 			if line == "DELETE "+nasA {
@@ -493,25 +494,25 @@ func TestCleanupWhenASnapshotGoesAwayMeanwhile(t *testing.T) {
 		app = newFakeAppliance(t)
 		app.on("DELETE", volA, hasChildren)
 		app.on("GET", volASnaps, pages(both(jrest.SnapshotParentVolume)))
-		app.on("GET", volASnaps+"/vp_clone/clones", replies[0])
-		app.on("DELETE", volASnaps+"/vp_clone", replies[1])
+		app.on("GET", volASnaps+"/v_clone/clones", replies[0])
+		app.on("DELETE", volASnaps+"/v_clone", replies[1])
 		err = app.iscsi().DeleteVolume(app.ctx, "Pool-0", volumeA(t))
-		if err == nil || err.GetCode() != jrest.RestErrorResourceBusy || !strings.Contains(err.Error(), "sp_1") {
-			t.Errorf("iSCSI, %s: error %v, want one of the code %d that names sp_1", what, err, jrest.RestErrorResourceBusy)
+		if err == nil || err.GetCode() != jrest.RestErrorResourceBusy || !strings.Contains(err.Error(), "s_1") {
+			t.Errorf("iSCSI, %s: error %v, want one of the code %d that names s_1", what, err, jrest.RestErrorResourceBusy)
 		}
 	}
 
 	// the snapshot that went away was the only one: the volume is deleted
 	app := newFakeAppliance(t)
 	app.on("GET", nasASnaps, pages(func() []object {
-		return []object{snapshotObject("vp_a", "vp_clone", jrest.SnapshotParentNASVolume)}
+		return []object{snapshotObject("v_a", "v_clone", jrest.SnapshotParentNASVolume)}
 	}))
-	app.on("GET", nasASnaps+"/vp_clone/clones", snapshotGone)
+	app.on("GET", nasASnaps+"/v_clone/clones", snapshotGone)
 	app.on("DELETE", nasA, noContent)
 	if err := app.nfs().DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err != nil {
 		t.Errorf("NFS, the only snapshot gone meanwhile: %s", err.Error())
 	}
-	want := []string{"GET " + nasASnaps + firstPage, "GET " + nasASnaps + "/vp_clone/clones", "DELETE " + nasA}
+	want := []string{"GET " + nasASnaps + firstPage, "GET " + nasASnaps + "/v_clone/clones", "DELETE " + nasA}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("NFS, the only snapshot gone meanwhile: the requests %q, want %q", got, want)
 	}

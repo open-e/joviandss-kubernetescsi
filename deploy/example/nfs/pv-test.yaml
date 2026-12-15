@@ -14,5 +14,5 @@ spec:
   storageClassName: joviandss-nfs-sc
   csi:
     driver: nfs.csi.joviandss.open-e.com
-    volumeHandle: vp_pv-test
+    volumeHandle: v_pv-test
     readOnly: false

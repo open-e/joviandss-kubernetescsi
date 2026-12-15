@@ -64,7 +64,7 @@ func tokenOf(t *testing.T, ts string, list jdrvr.ListID) *jdrvr.CSIListingToken 
 
 // The tokens the controller must refuse on the volume list: text, the
 // format before this one, another version and another list.
-var foreignTokens = []string{"next page please", "0_4037200794235010051_dnBfYQ==", "3_17", "2v.vp_a", "1s.vp_a!sp_1", "1v", "1v.", "1v.vp a"}
+var foreignTokens = []string{"next page please", "0_4037200794235010051_dnBfYQ==", "3_17", "2v.v_a", "1s.v_a!s_1", "1v", "1v.", "1v.vp a"}
 
 // ListVolumes answers a negative max_entries with InvalidArgument and a
 // starting_token it did not issue for this list with Aborted, without
@@ -84,16 +84,16 @@ func TestListVolumesArguments(t *testing.T) {
 		}
 	}
 
-	d.entries = []jrest.ResourceVolume{{Name: "vp_a"}, {Name: "vp_b"}}
-	d.next = tokenOf(t, "1v.vp_b", jdrvr.VolumesList())
-	rsp, err := cp.ListVolumes(context.Background(), &csi.ListVolumesRequest{MaxEntries: 2, StartingToken: "1v.vp_0"})
+	d.entries = []jrest.ResourceVolume{{Name: "v_a"}, {Name: "v_b"}}
+	d.next = tokenOf(t, "1v.v_b", jdrvr.VolumesList())
+	rsp, err := cp.ListVolumes(context.Background(), &csi.ListVolumesRequest{MaxEntries: 2, StartingToken: "1v.v_0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.called != "ListAllVolumes" || d.maxret != 2 || d.token == nil || d.token.Token() != "1v.vp_0" {
+	if d.called != "ListAllVolumes" || d.maxret != 2 || d.token == nil || d.token.Token() != "1v.v_0" {
 		t.Errorf("the driver got %s, max %d, token %v", d.called, d.maxret, d.token)
 	}
-	if len(rsp.Entries) != 2 || rsp.Entries[0].Volume.VolumeId != "vp_a" || rsp.NextToken != "1v.vp_b" {
+	if len(rsp.Entries) != 2 || rsp.Entries[0].Volume.VolumeId != "v_a" || rsp.NextToken != "1v.v_b" {
 		t.Errorf("the reply: %d entries, next_token %q", len(rsp.Entries), rsp.NextToken)
 	}
 
@@ -112,24 +112,24 @@ func TestListSnapshotsArguments(t *testing.T) {
 
 	for _, req := range []*csi.ListSnapshotsRequest{
 		{MaxEntries: -1},
-		{MaxEntries: -1, SourceVolumeId: "vp_a"},
+		{MaxEntries: -1, SourceVolumeId: "v_a"},
 	} {
 		_, err := cp.ListSnapshots(context.Background(), req)
 		if status.Code(err) != codes.InvalidArgument || d.called != "" {
 			t.Errorf("max_entries -1: %v, driver called: %q", err, d.called)
 		}
 	}
-	ofA := "1" + jdrvr.VolumeSnapshotsList("vp_a").Tag() + ".sp_1"
+	ofA := "1" + jdrvr.VolumeSnapshotsList("v_a").Tag() + ".s_1"
 	for _, c := range []struct {
 		what string
 		req  *csi.ListSnapshotsRequest
 	}{
 		{"text", &csi.ListSnapshotsRequest{StartingToken: "next page please"}},
 		{"the format before this one", &csi.ListSnapshotsRequest{StartingToken: "0_4037200794235010051_dnBfYQ=="}},
-		{"a token of the volume list", &csi.ListSnapshotsRequest{StartingToken: "1v.vp_a"}},
+		{"a token of the volume list", &csi.ListSnapshotsRequest{StartingToken: "1v.v_a"}},
 		{"a token of one volume's snapshots", &csi.ListSnapshotsRequest{StartingToken: ofA}},
-		{"a token of all snapshots, for one volume", &csi.ListSnapshotsRequest{StartingToken: "1s.vp_a!sp_1", SourceVolumeId: "vp_a"}},
-		{"a token of another volume's snapshots", &csi.ListSnapshotsRequest{StartingToken: ofA, SourceVolumeId: "vp_b"}},
+		{"a token of all snapshots, for one volume", &csi.ListSnapshotsRequest{StartingToken: "1s.v_a!s_1", SourceVolumeId: "v_a"}},
+		{"a token of another volume's snapshots", &csi.ListSnapshotsRequest{StartingToken: ofA, SourceVolumeId: "v_b"}},
 	} {
 		_, err := cp.ListSnapshots(context.Background(), c.req)
 		if status.Code(err) != codes.Aborted || d.called != "" {
@@ -138,26 +138,26 @@ func TestListSnapshotsArguments(t *testing.T) {
 	}
 
 	// all snapshots
-	d.entries = []jrest.ResourceSnapshotShort{{Name: "sp_1", Parent: jrest.ResourceSnapshotParent{Name: "vp_a"}}}
-	d.next = tokenOf(t, "1s.vp_a!sp_1", jdrvr.SnapshotsList())
-	rsp, err := cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{MaxEntries: 1, StartingToken: "1s.vp_a"})
+	d.entries = []jrest.ResourceSnapshotShort{{Name: "s_1", Parent: jrest.ResourceSnapshotParent{Name: "v_a"}}}
+	d.next = tokenOf(t, "1s.v_a!s_1", jdrvr.SnapshotsList())
+	rsp, err := cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{MaxEntries: 1, StartingToken: "1s.v_a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.called != "ListAllSnapshots" || d.maxret != 1 || d.token.Token() != "1s.vp_a" {
+	if d.called != "ListAllSnapshots" || d.maxret != 1 || d.token.Token() != "1s.v_a" {
 		t.Errorf("the driver got %s, max %d, token %q", d.called, d.maxret, d.token.Token())
 	}
-	if len(rsp.Entries) != 1 || rsp.Entries[0].Snapshot.SourceVolumeId != "vp_a" || rsp.NextToken != "1s.vp_a!sp_1" {
+	if len(rsp.Entries) != 1 || rsp.Entries[0].Snapshot.SourceVolumeId != "v_a" || rsp.NextToken != "1s.v_a!s_1" {
 		t.Errorf("the reply: %d entries, next_token %q", len(rsp.Entries), rsp.NextToken)
 	}
 
 	// the snapshots of one volume
 	d.called, d.next = "", nil
-	rsp, err = cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{StartingToken: ofA, SourceVolumeId: "vp_a"})
+	rsp, err = cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{StartingToken: ofA, SourceVolumeId: "v_a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.called != "ListVolumeSnapshots" || d.volume != "vp_a" || d.token.Token() != ofA || rsp.NextToken != "" {
+	if d.called != "ListVolumeSnapshots" || d.volume != "v_a" || d.token.Token() != ofA || rsp.NextToken != "" {
 		t.Errorf("the driver got %s for %s, token %q; next_token %q", d.called, d.volume, d.token.Token(), rsp.NextToken)
 	}
 }
@@ -166,12 +166,12 @@ func TestListSnapshotsArguments(t *testing.T) {
 // as CSI asks, not an error; any other failure of the list is one.
 func TestListSnapshotsOfAVolumeThatDoesNotExist(t *testing.T) {
 	cp, d := listController()
-	d.err = jrest.GetError(jrest.RestErrorResourceDNE, "Resource Pool-0/vp_gone not found.")
-	rsp, err := cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SourceVolumeId: "vp_gone", MaxEntries: 5})
+	d.err = jrest.GetError(jrest.RestErrorResourceDNE, "Resource Pool-0/v_gone not found.")
+	rsp, err := cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SourceVolumeId: "v_gone", MaxEntries: 5})
 	if err != nil || rsp == nil || len(rsp.Entries) != 0 || rsp.NextToken != "" {
 		t.Errorf("the snapshots of a volume that does not exist: %v, error %v; want an empty list", rsp, err)
 	}
-	if d.called != "ListVolumeSnapshots" || d.volume != "vp_gone" {
+	if d.called != "ListVolumeSnapshots" || d.volume != "v_gone" {
 		t.Errorf("the driver got %s for %s", d.called, d.volume)
 	}
 
@@ -181,7 +181,7 @@ func TestListSnapshotsOfAVolumeThatDoesNotExist(t *testing.T) {
 		"an unknown reply":        jrest.GetError(jrest.RestErrorFailureUnknown, "status 500"),
 	} {
 		d.err = failure
-		rsp, err := cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SourceVolumeId: "vp_a"})
+		rsp, err := cp.ListSnapshots(context.Background(), &csi.ListSnapshotsRequest{SourceVolumeId: "v_a"})
 		if rsp != nil || status.Code(err) != codes.Internal {
 			t.Errorf("%s: %v, error %v; want Internal", what, rsp, err)
 		}

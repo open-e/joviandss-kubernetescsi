@@ -14,6 +14,6 @@ spec:
   storageClassName: joviandss-sc
   csi:
     driver: iscsi.csi.joviandss.open-e.com
-    volumeHandle: vp_pv-test # This must be unique.
-    fsType: ext3
+    volumeHandle: v_pv-test # This must be unique.
+    fsType: ext4
     readOnly: false

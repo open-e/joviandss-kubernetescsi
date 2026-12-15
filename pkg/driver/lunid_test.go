@@ -13,11 +13,11 @@ import (
 // when it breaks them.
 func TestVolumeIDFromACSIRequest(t *testing.T) {
 	for _, id := range []string{
-		"vp_pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789",
-		"vb_ORSXG5DJNZTQ----",
-		"vs_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08",
+		"v_pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+		"vh_a_b_MEXGE---", // "a.b"
+		"vx_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08",
 		"v_legacy",
-		"vp_" + strings.Repeat("a", 128), // 131 characters, the longest
+		"v_" + strings.Repeat("a", 126), // 128 characters, the longest
 	} {
 		vd, err := NewVolumeDescFromCSIID(id)
 		if err != nil || vd.VDS() != id || vd.CSIID() != id {
@@ -28,18 +28,21 @@ func TestVolumeIDFromACSIRequest(t *testing.T) {
 		"an empty ID":           "",
 		"a dot":                 ".",
 		"two dots":              "..",
-		"a slash":               "vp_a/b",
-		"a parent":              "vp_a/../b",
-		"a space":               "vp_a b",
-		"an escaped slash":      "vp_a%2Fb",
-		"a query":               "vp_a?x=1",
-		"a fragment":            "vp_a#b",
-		"a dot in the name":     "vp_a.b",
-		"an equals sign":        "vb_ORSXG5A=",
-		"a letter not in ASCII": "vp_ä",
-		"a line break":          "vp_a\nb",
-		"132 characters":        "vp_" + strings.Repeat("a", 129),
-		"1000 characters":       "vp_" + strings.Repeat("a", 997),
+		"a slash":               "v_a/b",
+		"a parent":              "v_a/../b",
+		"a space":               "v_a b",
+		"an escaped slash":      "v_a%2Fb",
+		"a query":               "v_a?x=1",
+		"a fragment":            "v_a#b",
+		"a dot in the name":     "v_a.b",
+		"an equals sign":        "vh_a_b_MEXGE===",
+		"an earlier release":    "vp_pvc-1",
+		"its base32 form":       "vb_MEXGE---",
+		"its hash form":         "vs_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08",
+		"a letter not in ASCII": "v_ä",
+		"a line break":          "v_a\nb",
+		"129 characters":        "v_" + strings.Repeat("a", 127),
+		"1000 characters":       "v_" + strings.Repeat("a", 997),
 	} {
 		vd, err := NewVolumeDescFromCSIID(id)
 		if err == nil || vd != nil || status.Code(err) != codes.InvalidArgument {
@@ -55,22 +58,22 @@ func TestVolumeIDFromACSIRequest(t *testing.T) {
 // The ID of a snapshot that comes in through a CSI request names a snapshot
 // and its volume; one that does not is refused with InvalidArgument.
 func TestSnapshotIDFromACSIRequest(t *testing.T) {
-	vd, err := NewVolumeDescFromVDS("vp_vol")
+	vd, err := NewVolumeDescFromVDS("v_vol")
 	if err != nil {
 		t.Fatal(err)
 	}
 	made := NewSnapshotDescFromName(vd, "snap-1")
 	sd, err := NewSnapshotDescFromCSIID(made.CSIID())
-	if err != nil || sd.SDS() != "sp_snap-1" || sd.GetVD().VDS() != "vp_vol" {
+	if err != nil || sd.SDS() != "s_snap-1" || sd.GetVD().VDS() != "v_vol" {
 		t.Fatalf("the ID %q of a snapshot the plugin made: %v", made.CSIID(), err)
 	}
 	for what, id := range map[string]string{
 		"an empty ID":                      "",
 		"a dot":                            ".",
 		"two dots":                         "..",
-		"no volume part":                   "sp_snap-1",
-		"a volume part that is not base64": "sp_snap-1_!!!",
-		"a volume part that is no volume":  "sp_snap-1_YmFja3Vw", // "backup"
+		"no volume part":                   "s_snap-1",
+		"a volume part that is not base64": "s_snap-1_!!!",
+		"a volume part that is no volume":  "s_snap-1_YmFja3Vw", // "backup"
 		"text":                             "next page please",
 	} {
 		sd, err := NewSnapshotDescFromCSIID(id)
@@ -118,11 +121,11 @@ func TestGeneratedVolumeNames(t *testing.T) {
 		name string
 		form string
 	}{
-		{"pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789", "vp_"},
-		{strings.Repeat("a", 125), "vp_"}, // the longest plain name
-		{strings.Repeat("a", 126), "vs_"},
-		{strings.Repeat(".", 75), "vb_"}, // its base32 form has 120 characters
-		{strings.Repeat(".", 76), "vs_"}, // and that of 76 bytes has 128
+		{"pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789", "v_"},
+		{strings.Repeat("a", 126), "v_"}, // the longest plain name
+		{strings.Repeat("a", 127), "vx_"},
+		{strings.Repeat(".", 45), "vh_"}, // its sanitized form has 121 characters
+		{strings.Repeat(".", 46), "vx_"}, // and that of 46 bytes would have 130
 	} {
 		vd, _ := NewVolumeDescFromName(c.name)
 		if !strings.HasPrefix(vd.VDS(), c.form) {
