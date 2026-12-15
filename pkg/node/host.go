@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -433,6 +434,10 @@ func BindVolume(ctx context.Context, mounter mount.Interface, from string, to st
 	return nil
 }
 
+// UmountVolume unmounts mnt, the target path of an unpublish, when it is a
+// mount, a corrupted one included. A path that does not exist, or that is no
+// mount, is unmounted already. A check or an unmount that fails answers
+// Internal.
 func UmountVolume(ctx context.Context, umounter mount.MounterForceUnmounter, mnt string) error {
 	l := jcom.LFC(ctx)
 
@@ -442,14 +447,30 @@ func UmountVolume(ctx context.Context, umounter mount.MounterForceUnmounter, mnt
 	})
 
 	l.Debugf("Umounting %s", mnt)
+	// umount ends with the call.
 	umounter = withCall(ctx, umounter)
-	if mp, _ := umounter.IsMountPoint(mnt); mp == true {
-		if err := umounter.UnmountWithForce(mnt, time.Minute); err != nil {
-			l.Warnf("Unmounting %s failed because of %s", mnt, err.Error())
-			return err
-		}
-	} else {
+	mp, err := umounter.IsMountPoint(mnt)
+	if errors.Is(err, os.ErrNotExist) {
+		l.Debugf("%s does not exist, so nothing is mounted there", mnt)
+		return nil
+	}
+	if mount.IsCorruptedMnt(err) {
+		// A mount whose file system hit I/O errors, or whose server is
+		// gone, fails the check: it is a mount, and comes off, or every
+		// retry would fail on it.
+		l.Warnf("%s is a corrupted mount: %s", mnt, err.Error())
+		mp, err = true, nil
+	}
+	if err != nil {
+		return status.Errorf(codes.Internal, "Unable to check whether %s is a mount: %s", mnt, err.Error())
+	}
+	if !mp {
 		l.Warnf("%s is not a mountpoint", mnt)
+		return nil
+	}
+	if err := umounter.UnmountWithForce(mnt, time.Minute); err != nil {
+		l.Warnf("Unmounting %s failed because of %s", mnt, err.Error())
+		return status.Errorf(codes.Internal, "Unable to unmount %s: %s", mnt, err.Error())
 	}
 
 	return nil

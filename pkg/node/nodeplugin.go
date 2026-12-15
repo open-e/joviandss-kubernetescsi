@@ -275,7 +275,9 @@ func (np *NodePlugin) NodePublishVolume(
 	}
 
 	if err := np.PublishVolume(ctx, req); err != nil {
-		// A failed publish leaves no directory that this call made.
+		// A failed publish leaves no directory that this call made. The
+		// cleanup of a failed bind has removed the path already, whoever
+		// made it (question 123).
 		if created {
 			if rErr := os.Remove(req.GetTargetPath()); rErr != nil && !os.IsNotExist(rErr) {
 				l.Warnf("Unable to remove target path %s: %s", req.GetTargetPath(), rErr.Error())
