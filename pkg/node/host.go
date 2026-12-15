@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
 	mount "k8s.io/mount-utils"
 	kexec "k8s.io/utils/exec"
 
@@ -86,15 +89,195 @@ func waitForPathToExistInternal(devicePath *string, maxRetries int, deviceTransp
 	return false
 }
 
-// FormatMountVolume tries to check fs on volume and formats if not sutable been found
-func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapability, device string, location string) error {
+// waitWithoutDeadline bounds the waits of a stage that carries no deadline:
+// the --timeout the manifests give the attacher.
+const waitWithoutDeadline = 60 * time.Second
+
+// waitContext gives the context that bounds the waits of a stage: the call's
+// own, or one of 60 seconds when the call carries no deadline. Its error is
+// set once it is done, which a timer beside a context without a deadline
+// would not give.
+func waitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, waitWithoutDeadline)
+}
+
+// checkDeviceReads opens the device read-only and reads its first 4 KiB, in
+// a goroutine of its own: a read of a block device takes no deadline, and can
+// hang while open-iscsi recovers the session. It waits for the read until ctx
+// is done or limit has passed, and then answers DeadlineExceeded or Canceled
+// and leaves the read behind; the goroutine closes the device once its read
+// returns. A read that fails or is short answers Internal.
+func checkDeviceReads(ctx context.Context, device *os.File, limit time.Duration) error {
+	// The read may outlive this call. Keep a separate descriptor until it ends.
+	fd, err := unix.FcntlInt(device.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return status.Errorf(codes.Internal, "Cannot keep device open for read: %s", err)
+	}
+	pin := os.NewFile(uintptr(fd), device.Name())
+	devicePath := procDevice(pin)
+	if limit <= 0 {
+		limit = jcom.DefaultDiskReadTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		defer pin.Close()
+		f, err := os.Open(devicePath)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer f.Close()
+		_, err = io.ReadFull(f, make([]byte, 4096))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			return status.Errorf(codes.Internal, "Unable to read the first 4 KiB of %s: %s", devicePath, err.Error())
+		}
+		return nil
+	case <-ctx.Done():
+		return status.Errorf(status.FromContextError(ctx.Err()).Code(),
+			"The read of the first 4 KiB of %s did not end within %s: %s", devicePath, limit, ctx.Err().Error())
+	}
+}
+
+// mountIsReadOnly says whether a mount carries the option ro.
+func mountIsReadOnly(mp *mount.MountPoint) bool {
+	for _, o := range mp.Opts {
+		if o == "ro" {
+			return true
+		}
+	}
+	return false
+}
+
+// compareStagedMount compares the mount at a staging path with a stage
+// request. When the request names a type, which is ext4, a mount of another
+// file system answers FailedPrecondition, and stays mounted (questions 150
+// and 164). When it names none, a mount of any file system is the volume's
+// (question 168). A mount that is read-only where the request is not, or the
+// other way round, answers AlreadyExists. It leaves the mount flags out: the
+// kernel lists them in its own form.
+func compareStagedMount(mp *mount.MountPoint, vc *csi.VolumeCapability, named bool) error {
+	if named && mp.Type != "ext4" {
+		return status.Errorf(codes.FailedPrecondition, "Staging path %s holds %s, and the request names ext4", mp.Path, mp.Type)
+	}
+	if ro := stageReadOnly(vc); mountIsReadOnly(mp) != ro {
+		return status.Errorf(codes.AlreadyExists, "Staging path %s is mounted with read-only %t, asked %t",
+			mp.Path, mountIsReadOnly(mp), ro)
+	}
+	return nil
+}
+
+// stageReadOnly says whether a stage mounts the volume read-only: always for
+// the access mode SINGLE_NODE_READER_ONLY, and otherwise when the last of the
+// options ro and rw among the mount flags is ro, as the kernel reads them. A
+// flag can hold several options joined by commas, as "ro,noatime".
+func stageReadOnly(vc *csi.VolumeCapability) bool {
+	if vc.GetAccessMode().GetMode() == csi.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY {
+		return true
+	}
+	ro := false
+	for _, flag := range vc.GetMount().GetMountFlags() {
+		for _, o := range strings.Split(flag, ",") {
+			switch strings.TrimSpace(o) {
+			case "ro":
+				ro = true
+			case "rw":
+				ro = false
+			}
+		}
+	}
+	return ro
+}
+
+// growFileSystem grows the file system mounted at location to the size of
+// device, when the device is larger. A volume made from a source and grown
+// to the size asked for keeps the file system of its source. A read-only
+// mount, of the access mode SINGLE_NODE_READER_ONLY or of the flag ro, is
+// not grown: the grow would fail on it at every stage (question 104).
+func growFileSystem(ctx context.Context, vc *csi.VolumeCapability, device string, location string) error {
+	if stageReadOnly(vc) {
+		return nil
+	}
+	// The disk was checked before mounting. Only a writable ext4
+	// filesystem reaches the resize path: the callers pass over a mount of
+	// another type, which a stage that names no type can leave (question
+	// 168). NeedResize checks whether resize2fs has work to do. Both it and
+	// Resize probe the disk, and answer that nothing grows when the probe
+	// finds no file system: the executor holds each probe to ext4, so such
+	// a probe answers FailedPrecondition, and the stage unmounts and cleans
+	// up as for any grow that fails (question 178).
+	disk := &ext4FormatExec{Interface: callExec{Interface: kexec.New(), ctx: ctx}, device: device, fs: "ext4"}
+	r := mount.NewResizeFs(disk)
+	need, err := r.NeedResize(device, location)
+	if disk.refusal != nil {
+		return disk.refusal
+	}
+	if err != nil {
+		return callError(ctx, status.Errorf(codes.Internal, "Unable to tell whether the file system of %s has to grow: %s", device, err.Error()))
+	}
+	if !need {
+		return nil
+	}
+	if _, err := r.Resize(device, location); err != nil {
+		if disk.refusal != nil {
+			return disk.refusal
+		}
+		return callError(ctx, status.Errorf(codes.Internal, "Unable to grow the file system of %s: %s", device, err.Error()))
+	}
+	return nil
+}
+
+// diskWithPartitions is what the library's probe answers for a disk that
+// holds a partition table and no file system of its own (k8s.io/mount-utils
+// v0.30.0, mount_linux.go:678).
+const diskWithPartitions = "unknown data, probably partitions"
+
+// checkDiskFileSystem reads the file system of a disk before the stage mounts
+// or formats it, and answers its type: "" for a disk on which the probe finds
+// none. When the request names a type, which is ext4 (question 164), a disk
+// that holds another file system answers FailedPrecondition, and nothing on
+// it changes (question 150). When it names none, the stage mounts the file
+// system that the disk holds, whatever its type (questions 166 and 168). A
+// partition table is no file system, and answers FailedPrecondition either
+// way. A disk on which the probe finds nothing is formatted as ext4, with
+// no read of the rest of it (questions 110 and 172).
+func checkDiskFileSystem(ctx context.Context, device string, named bool) (string, error) {
+	m := mount.SafeFormatAndMount{Interface: mount.New(""), Exec: callExec{Interface: kexec.New(), ctx: ctx}}
+	format, err := m.GetDiskFormat(device)
+	if err != nil {
+		return "", status.Errorf(codes.Internal, "Unable to read the file system of %s: %s", device, err.Error())
+	}
+	if format == diskWithPartitions {
+		return "", status.Errorf(codes.FailedPrecondition,
+			"Device %s holds a partition table and no file system: the node mounts and formats nothing", device)
+	}
+	if named && !jcom.SupportedFsType(format) {
+		return "", status.Errorf(codes.FailedPrecondition,
+			"Device %s holds the file system %s, and the request names ext4", device, format)
+	}
+	return format, nil
+}
+
+// FormatMountVolume mounts a disk with the file system that it holds, diskFs
+// as the stage's probe read it, and formats one on which the probe finds
+// none as ext4 first (questions 164, 168 and 172). Each probe of the library
+// has to read diskFs too, or the call answers FailedPrecondition before any
+// repair, format or mount.
+func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapability, device string, location string, diskFs string) error {
 	var err error
 	var msg string
-	// blkid, fsck, mkfs and mount end with the call.
-	m := mount.SafeFormatAndMount{
-		Interface: withCall(ctx, mount.New("")),
-		Exec:      callExec{Interface: kexec.New(), ctx: ctx},
-	}
+	// blkid, fsck, mkfs and mount end with the call, and each probe is
+	// held to what the stage's own probe read.
+	disk := &ext4FormatExec{Interface: callExec{Interface: kexec.New(), ctx: ctx}, device: device, fs: diskFs}
+	m := mount.SafeFormatAndMount{Interface: withCall(ctx, mount.New("")), Exec: disk}
 
 	l := jcom.LFC(ctx)
 
@@ -106,18 +289,33 @@ func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapabilit
 	if exists, err := mount.PathExists(location); exists == false {
 		if err = os.MkdirAll(location, 0o640); err != nil {
 			msg = fmt.Sprintf("Unable to create directory %s, Error:%s", location, err.Error())
-			return status.Error(codes.Internal, msg)
+			return callError(ctx, status.Error(codes.Internal, msg))
 		}
 		l.Debugf("Create dirrectory %s", location)
 	}
 
+	if fs := volumeCapability.GetMount().GetFsType(); !jcom.SupportedFsType(fs) {
+		return status.Errorf(codes.FailedPrecondition, "Unsupported filesystem %q", fs)
+	}
 	fsType := volumeCapability.GetMount().GetFsType()
 	mOpt := volumeCapability.GetMount().GetMountFlags()
 
-	if err = m.FormatAndMount(device, location, fsType, mOpt); err != nil {
+	// The capability's type, ext4 or none, is the type of a first format.
+	// A disk that holds a file system is mounted with its own type, and
+	// the executor refuses any mkfs but mkfs.ext4.
+	if diskFs != "" {
+		fsType = diskFs
+	}
+	if fsType == "" {
+		fsType = "ext4"
+	}
+	if err = m.FormatAndMountSensitive(device, location, fsType, nil, mOpt); err != nil {
+		if disk.refusal != nil {
+			return disk.refusal
+		}
 		msg = fmt.Sprintf("Unable to mount device %s, Err: %s",
 			location, err.Error())
-		return status.Error(codes.Internal, msg)
+		return callError(ctx, status.Error(codes.Internal, msg))
 	}
 
 	l.Debugf("Mounting %s to %s done", device, location)

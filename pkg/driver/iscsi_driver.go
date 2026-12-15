@@ -18,7 +18,6 @@ under the License.
 package driver
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -702,7 +701,7 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 	})
 
 	// We want target name to be uniquee
-	tname := fmt.Sprintf("%x", sha256.Sum256([]byte(ld.VDS())))
+	tname := jcom.TargetNameHash(ld.VDS())
 	iqn := fmt.Sprintf("%s:%s", iqnPrefix, tname)
 
 	var ctDesc jrest.CreateTargetDescriptor

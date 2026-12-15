@@ -24,7 +24,6 @@ import (
 	//"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -236,31 +235,13 @@ type ControllerPlugin struct {
 	// iscsiEndpoint    []*rest.StorageInterface
 }
 
-// The rule for the name of an iSCSI target: lower case only, which the
-// appliance does not require but the plugin keeps to, and 220 characters at
-// most, the longest name seen accepted.
-const maxTargetName = 220
-
 // maxPoolName is the longest name of the pool that the plugin takes.
 const maxPoolName = 12
 
-var targetNameRegexp = regexp.MustCompile(`^[a-z0-9]([a-z0-9.:-]*[a-z0-9])?$`)
-
-// checkIQNPrefix checks the iscsi.iqn setting once, at setup. The plugin
-// builds the name of a target as <prefix>:<hash>, where the hash is 64
-// lower-case hex digits, so the setting decides whether the name meets the
-// rule for target names.
+// checkIQNPrefix checks the iscsi.iqn setting once, at setup, with the rule
+// that the node's --iqnprefix meets too (jcom.CheckIQNPrefix).
 func checkIQNPrefix(prefix string) error {
-	if !targetNameRegexp.MatchString(prefix) {
-		return status.Errorf(codes.InvalidArgument,
-			"iscsi.iqn: %q is refused: the prefix of a target name holds only a-z, 0-9, '.', ':' and '-', and starts and ends with a letter or a digit", prefix)
-	}
-	if len(prefix)+1+64 > maxTargetName {
-		return status.Errorf(codes.InvalidArgument,
-			"iscsi.iqn: %q is refused: with ':' and the 64 characters of the hash a target name would have %d characters, and it has at most %d",
-			prefix, len(prefix)+1+64, maxTargetName)
-	}
-	return nil
+	return jcom.CheckIQNPrefix("iscsi.iqn", prefix)
 }
 
 // SetupControllerPlugin set controller plugin struct with proper values
@@ -296,7 +277,7 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 			cp.iscsiEndpointCfg = *cfg.ISCSIEndpointCfg
 
 			if len(cfg.ISCSIEndpointCfg.Iqn) == 0 {
-				cfg.ISCSIEndpointCfg.Iqn = "iqn.csi.2019-04"
+				cfg.ISCSIEndpointCfg.Iqn = jcom.DefaultIqnPrefix
 			}
 			if err = checkIQNPrefix(cfg.ISCSIEndpointCfg.Iqn); err != nil {
 				return err

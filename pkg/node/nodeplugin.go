@@ -47,6 +47,11 @@ type NodePlugin struct {
 
 // GetNodePlugin inits NodePlugin
 func GetNodePlugin(l *log.Entry) (*NodePlugin, error) {
+	if jcom.PluginProtocol == jcom.ISCSI {
+		if err := jcom.CheckIQNPrefix("--iqnprefix", jcom.IqnPrefix); err != nil {
+			return nil, err
+		}
+	}
 	// TODO: rework getting node ID
 	nid, err := GetNodeId(l)
 	if err != nil {

@@ -18,14 +18,14 @@ under the License.
 package driver
 
 import (
-	"crypto/sha256"
 	"fmt"
 
+	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 	jrest "github.com/open-e/joviandss-kubernetescsi/pkg/rest"
 )
 
 func TargetIQN(prefix string, ld LunDesc) (*string, jrest.RestError) {
-	iqn := fmt.Sprintf("%s:%x", prefix, sha256.Sum256([]byte(ld.VDS())))
+	iqn := fmt.Sprintf("%s:%s", prefix, jcom.TargetNameHash(ld.VDS()))
 
 	return &iqn, nil
 }
