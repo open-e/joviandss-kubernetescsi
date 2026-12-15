@@ -560,6 +560,22 @@ func (d *CSINFSDriver) GetSnapshot(ctx context.Context, pool string, vd LunDesc,
 	}
 }
 
+// FindSnapshot does what the iSCSI driver's does, for the snapshots of NAS
+// volumes: found is false when no snapshot of a NAS volume fits.
+func (d *CSINFSDriver) FindSnapshot(ctx context.Context, pool, search string, match func(volume, name string) bool) (snap *jrest.ResourceSnapshotShort, found bool, err jrest.RestError) {
+	ents, err := d.re.SearchSnapshots(ctx, pool, search) // search=<search>, per_page=0
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range ents {
+		if ents[i].Parent.Type != jrest.SnapshotParentNASVolume || !match(ents[i].Parent.Name, ents[i].Name) {
+			continue
+		}
+		return &ents[i], true, nil
+	}
+	return nil, false, nil
+}
+
 func (d *CSINFSDriver) CreateSnapshot(ctx context.Context, pool string, vd *VolumeDesc, sd *SnapshotDesc) jrest.RestError {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(logrus.Fields{

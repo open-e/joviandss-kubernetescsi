@@ -307,6 +307,17 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 			sourceSnapshotID := srcSnapshot.GetSnapshotId()
 			sd, lerr := jdrvr.NewSnapshotDescFromCSIID(sourceSnapshotID)
 			if lerr == nil {
+				// the ID names no volume: the search of the pool finds it.
+				// The pool's list shows a new snapshot a moment after its
+				// create, so a search that finds nothing is sent again.
+				fsd, ferr := cp.snapshotByID(ctx, sd.SDS(), jdrvr.SnapshotTries)
+				if ferr != nil {
+					return 0, ferr
+				}
+				if fsd == nil {
+					return 0, status.Errorf(codes.NotFound, "Snapshot %s not found", sourceSnapshotID)
+				}
+				sd = fsd
 				l.Debugf("Creating volume %s from snapshot %s", nvd.Name(), sd.Name())
 				err = cp.d.CreateVolumeFromSnapshot(ctx, cp.pool, sd, nvd)
 			} else {
@@ -360,6 +371,22 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 	default:
 		return 0, status.Error(codes.Internal, err.Error())
 	}
+}
+
+// snapshotByID finds the snapshot whose ID is id in the pool, with up to
+// tries searches 1 s apart (jdrvr.SnapshotByID), and gives it the names of
+// the entry it found: its own and its volume's. It returns nil and no error
+// when no snapshot of that exact name is on a volume of the build's kind
+// whose name is a volume ID.
+func (cp *ControllerPlugin) snapshotByID(ctx context.Context, id string, tries int) (*jdrvr.SnapshotDesc, error) {
+	snap, found, rErr := jdrvr.SnapshotByID(ctx, cp.d, cp.pool, id, tries)
+	if rErr != nil {
+		return nil, status.Errorf(codes.Internal, "Unable to look for snapshot %s: %s", id, rErr.Error())
+	}
+	if !found {
+		return nil, nil
+	}
+	return jdrvr.NewSnapshotDescOfNames(snap.Parent.Name, snap.Name), nil
 }
 
 // VolumeComply checks if volume with specified properties exists
@@ -698,6 +725,19 @@ func (cp *ControllerPlugin) DeleteSnapshot(ctx context.Context, req *csi.DeleteS
 		return nil, err
 	}
 
+	// the ID names no volume: the search of the pool finds it. One search:
+	// one that finds nothing means that the snapshot is deleted.
+	if sd, err = cp.snapshotByID(ctx, sd.SDS(), 1); err != nil {
+		return nil, err
+	} else if sd == nil {
+		l.Debugf("Snapshot %s is not in pool %s", req.GetSnapshotId(), cp.pool)
+		return &csi.DeleteSnapshotResponse{}, nil
+	}
+	if !jdrvr.DeletableSnapshot(sd.SDS()) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"Snapshot %s of volume %s is not deleted: the NFS build deletes only the snapshots it named", sd.SDS(), sd.GetVD().VDS())
+	}
+
 	ld := sd.GetVD()
 
 	rErr := cp.d.DeleteSnapshot(ctx, cp.pool, ld, sd)
@@ -776,6 +816,13 @@ func (cp *ControllerPlugin) ListSnapshots(ctx context.Context, req *csi.ListSnap
 		if sd, err := jdrvr.NewSnapshotDescFromCSIID(snapshotId); err != nil {
 			return nil, err
 		} else {
+			// the ID names no volume: the search of the pool finds it. One
+			// search: one that finds nothing means that there is no snapshot.
+			if sd, err = cp.snapshotByID(ctx, sd.SDS(), 1); err != nil {
+				return nil, err
+			} else if sd == nil {
+				return &resp, nil
+			}
 			ld := sd.GetVD()
 			if len(sourceVolumeId) > 0 && sourceVolumeId != ld.CSIID() {
 				return nil, status.Errorf(codes.FailedPrecondition, "Specified snapshot %s with id %s is not related to volume %s with id %s", sd.Name(), sd.CSIID(), ld.Name(), ld.CSIID())

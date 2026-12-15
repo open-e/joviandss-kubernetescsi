@@ -42,6 +42,10 @@ type CSIDriver interface {
 	GetSnapshot(ctx context.Context, pool string, vd LunDesc, sd *SnapshotDesc) (*GeneralSnapshot, jrest.RestError)
 	ListVolumeSnapshots(ctx context.Context, pool string, vid *VolumeDesc, maxret int, token *CSIListingToken) (interface{}, *CSIListingToken, jrest.RestError)
 	ListAllSnapshots(ctx context.Context, pool string, maxret int, token *CSIListingToken) (interface{}, *CSIListingToken, jrest.RestError)
+	// FindSnapshot returns the first snapshot of a volume of the build's
+	// kind in the pool, among those whose name matches search and that
+	// match takes; the entry names its volume in Parent.Name
+	FindSnapshot(ctx context.Context, pool, search string, match func(volume, name string) bool) (*jrest.ResourceSnapshotShort, bool, jrest.RestError)
 
 	// Volume cloning and restoration
 	CreateVolumeFromSnapshot(ctx context.Context, pool string, sd *SnapshotDesc, nvd *VolumeDesc) jrest.RestError

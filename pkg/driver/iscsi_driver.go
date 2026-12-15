@@ -451,6 +451,27 @@ func (d *CSIISCSiDriver) GetSnapshot(ctx context.Context, pool string, vd LunDes
 	}
 }
 
+// FindSnapshot returns the first snapshot of a zvol in the pool, among those
+// whose name matches the requested search and passes match.
+// It is a method of the driver's interface, so
+// the controller can call it. The entry names the snapshot's volume in
+// Parent.Name. found is false when no snapshot of a zvol fits.
+func (d *CSIISCSiDriver) FindSnapshot(ctx context.Context, pool, search string, match func(volume, name string) bool) (snap *jrest.ResourceSnapshotShort, found bool, err jrest.RestError) {
+	ents, err := d.re.SearchSnapshots(ctx, pool, search) // search=<search>, per_page=0
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range ents {
+		// the search ignores case and matches anywhere in a name, and the
+		// list holds the snapshots of NAS volumes as well
+		if ents[i].Parent.Type != jrest.SnapshotParentVolume || !match(ents[i].Parent.Name, ents[i].Name) {
+			continue
+		}
+		return &ents[i], true, nil
+	}
+	return nil, false, nil
+}
+
 func (d *CSIISCSiDriver) CreateSnapshot(ctx context.Context, pool string, vd *VolumeDesc, sd *SnapshotDesc) jrest.RestError {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(logrus.Fields{
