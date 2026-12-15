@@ -338,6 +338,7 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 			cfg.Pool, len(cfg.Pool), maxPoolName)
 	}
 	cp.pool = cfg.Pool
+	cp.volumesInProcess = make(map[string]bool)
 
 	if cp.nodes, err = newKubeNodes(); err != nil {
 		return fmt.Errorf("unable to build the Kubernetes client that checks the node of a publish: %w", err)
@@ -358,6 +359,11 @@ func (cp *ControllerPlugin) lockVolume(vID string) error {
 	errFail := status.Error(codes.Aborted, msg)
 
 	cp.volumesAccess.Lock()
+	// a plugin made without SetupControllerPlugin, as in a unit test, has
+	// no map yet
+	if cp.volumesInProcess == nil {
+		cp.volumesInProcess = make(map[string]bool)
+	}
 	if cp.volumesInProcess[vID] == false {
 		cp.volumesInProcess[vID] = true
 	} else {
@@ -535,6 +541,14 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 				return 0, status.Errorf(codes.NotFound, "Snapshot %s not found", sourceSnapshotID)
 			}
 			sd = fsd
+			// the snapshot's volume too, once the search has found it:
+			// the clone of its snapshot must not run beside a
+			// DeleteSnapshot of that snapshot or a DeleteVolume of
+			// that volume
+			if lerr := cp.lockVolume(sd.GetVD().VDS()); lerr != nil {
+				return 0, lerr
+			}
+			defer cp.unlockVolume(sd.GetVD().VDS())
 			// the size of the snapshot, read once the search has given it
 			// its volume
 			var snap *jdrvr.GeneralSnapshot
@@ -569,6 +583,12 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 			if st != jcom.IDOK {
 				return 0, status.Error(codes.InvalidArgument, fmt.Sprintf("Unable to identify volume source %s", sourceVolumeID))
 			}
+			// the source volume too: the clone takes a snapshot of it
+			// (question 72)
+			if lerr := cp.lockVolume(vd.VDS()); lerr != nil {
+				return 0, lerr
+			}
+			defer cp.unlockVolume(vd.VDS())
 			// Check if volume exists, and read its size
 			var src *jdrvr.GeneralVolume
 			if src, err = cp.d.GetVolume(ctx, cp.pool, vd); err == nil {
@@ -817,6 +837,11 @@ func (cp *ControllerPlugin) CreateVolume(ctx context.Context, req *csi.CreateVol
 
 	l.Debugf("Create volume capability check done")
 
+	if err = cp.lockVolume(nvid.VDS()); err != nil {
+		return nil, err
+	}
+	defer cp.unlockVolume(nvid.VDS())
+
 	// Check if volume exists and comply with requirments. A volume that
 	// exists is compared before any refusal of the range.
 	vsize, err := cp.VolumeComply(ctx, nvid, req.GetCapacityRange(), req.GetVolumeContentSource())
@@ -875,6 +900,10 @@ func (cp *ControllerPlugin) DeleteVolume(ctx context.Context, req *csi.DeleteVol
 	if vd, st := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId()); st == jcom.IDOK {
 
 		l.Debugf("Deleting volume %s", vd.Name())
+		if err := cp.lockVolume(vd.VDS()); err != nil {
+			return nil, err
+		}
+		defer cp.unlockVolume(vd.VDS())
 
 		// Try to delete without recursiuon
 		if err := cp.d.DeleteVolume(ctx, cp.pool, vd); err == nil {
@@ -982,6 +1011,19 @@ func (cp *ControllerPlugin) CreateSnapshot(ctx context.Context, req *csi.CreateS
 	}
 
 	sd := jdrvr.NewSnapshotDescFromName(vd, req.GetName())
+
+	if err = cp.lockVolume(vd.VDS()); err != nil {
+		return nil, err
+	}
+	defer cp.unlockVolume(vd.VDS())
+	// The snapshot's name as well, before the search of the pool (question
+	// 83): two creates of one name on two volumes then cannot both pass
+	// it. A snapshot's name never equals a volume's, so the one map holds
+	// both.
+	if err = cp.lockVolume(sd.SDS()); err != nil {
+		return nil, err
+	}
+	defer cp.unlockVolume(sd.SDS())
 
 	// JovianDSS keeps a snapshot's name within its volume, and the ID of a
 	// snapshot is its name alone: the name is looked for in the whole pool,
@@ -1100,6 +1142,12 @@ func (cp *ControllerPlugin) DeleteSnapshot(ctx context.Context, req *csi.DeleteS
 	}
 
 	ld := sd.GetVD()
+
+	// the snapshot's volume, the one the search found the snapshot on
+	if err = cp.lockVolume(ld.VDS()); err != nil {
+		return nil, err
+	}
+	defer cp.unlockVolume(ld.VDS())
 
 	rErr := cp.d.DeleteSnapshot(ctx, cp.pool, ld, sd)
 
@@ -1313,6 +1361,11 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
 		}
 	}
 
+	if err = cp.lockVolume(vd.VDS()); err != nil {
+		return nil, err
+	}
+	defer cp.unlockVolume(vd.VDS())
+
 	context, rErr := cp.d.PublishVolume(ctx, cp.pool, vd, cp.iqnPrefix, roMode)
 
 	switch jrest.ErrCode(rErr) {
@@ -1383,6 +1436,10 @@ func (cp *ControllerPlugin) ControllerUnpublishVolume(ctx context.Context, req *
 	} else if st != jcom.IDOK {
 		return nil, idRefused("Volume ID", req.GetVolumeId(), st)
 	} else {
+		if err := cp.lockVolume(vd.VDS()); err != nil {
+			return nil, err
+		}
+		defer cp.unlockVolume(vd.VDS())
 		rErr := cp.d.UnpublishVolume(ctx, cp.pool, cp.iqnPrefix, vd)
 		switch jrest.ErrCode(rErr) {
 		case jrest.RestErrorOk, jrest.RestErrorResourceDNE, jrest.RestErrorResourceDNETarget:
