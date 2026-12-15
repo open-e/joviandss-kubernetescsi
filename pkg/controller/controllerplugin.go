@@ -816,7 +816,7 @@ func (cp *ControllerPlugin) CreateVolume(ctx context.Context, req *csi.CreateVol
 	case codes.NotFound:
 		l.Debugf("Volume %s do not exists, creating", nvid.Name())
 	default:
-		return nil, status.Error(codes.Unknown, fmt.Sprintf("Unable to identify if volume exists or not: %s", err.Error()))
+		return nil, status.Errorf(codes.Internal, "Unable to identify if volume exists or not: %s", status.Convert(err).Message())
 	}
 
 	// The size of a volume made without a source is chosen here, in whole
@@ -1323,7 +1323,7 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
 		return nil, err
 
 	default:
-		err = status.Errorf(codes.Internal, "Unknown internal error")
+		err = status.Error(codes.Internal, rErr.Error())
 		return nil, err
 	}
 }
