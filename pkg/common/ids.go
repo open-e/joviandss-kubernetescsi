@@ -21,6 +21,24 @@ const (
 	IDBadForm                // a prefix the plugin reads, a rest that does not fit: InvalidArgument
 )
 
+// ReadID reads an ID of a request that is in the plugin's forms: the volume
+// ID ("v"). A snapshot ID is any name that JovianDSS takes for a snapshot,
+// and ReadSnapshotID reads it (questions 118 and 122).
+func ReadID(kind, id string) (csiName string, known bool, st IDState) {
+	if id == "" {
+		return "", false, IDMissing
+	}
+	csiName, known, err := CSINameOf(kind, id)
+	switch err {
+	case nil:
+		return csiName, known, IDOK
+	case ErrNotOurs:
+		return "", false, IDNotOurs
+	default:
+		return "", false, IDBadForm
+	}
+}
+
 // MaxID is the maximum byte length this driver accepts for a CSI handle.
 const MaxID = 128
 

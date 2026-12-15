@@ -8,8 +8,41 @@ import (
 	jrest "github.com/open-e/joviandss-kubernetescsi/pkg/rest"
 )
 
-// The IDs of a request that depend on the build or ask the pool. Those
-// that do neither are in pkg/common/ids.go.
+// The IDs of a request. jcom.ReadID and jcom.ReadSnapshotID read them, in
+// pkg/common/ids.go; the descriptors of the driver are made from them here,
+// with what depends on the build or asks the pool. Each call turns the
+// state it gets into its own answer, and sends the appliance no request for
+// an ID whose state is not IDOK.
+
+// NewVolumeDescFromCSIID reads the volume ID of a request, which is the
+// volume's name on the appliance, in a form the plugin gives a volume. The
+// plugin does not control such an ID: it comes back from Kubernetes in
+// every later request, and anyone allowed to create a static
+// PersistentVolume can put any string there. The descriptor is nil unless
+// the state is IDOK.
+func NewVolumeDescFromCSIID(id string) (*VolumeDesc, jcom.IDState) {
+	name, _, st := jcom.ReadID("v", id)
+	if st != jcom.IDOK {
+		return nil, st
+	}
+	return &VolumeDesc{name: name, vds: id}, jcom.IDOK
+}
+
+// NewSnapshotDescFromCSIID reads the snapshot ID of a request, which is the
+// snapshot's name on the appliance, whoever named it: any name that
+// JovianDSS takes for a snapshot (jcom.ReadSnapshotID). The descriptor has
+// no volume: SnapshotByID finds the volume the snapshot is under. It is nil
+// unless the state is IDOK.
+func NewSnapshotDescFromCSIID(id string) (*SnapshotDesc, jcom.IDState) {
+	if st := jcom.ReadSnapshotID(id); st != jcom.IDOK {
+		return nil, st
+	}
+	sd := SnapshotDesc{sds: id}
+	if csiName, known, err := jcom.CSINameOf("s", id); err == nil && known {
+		sd.name = csiName
+	}
+	return &sd, jcom.IDOK
+}
 
 // SnapshotTries and SnapshotPause: the pool's list shows a new snapshot a
 // moment after its create, so a search of CreateVolume from a snapshot

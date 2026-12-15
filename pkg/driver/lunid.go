@@ -2,7 +2,6 @@ package driver
 
 import (
 	"fmt"
-	"regexp"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -21,10 +20,6 @@ type LunDesc interface {
 // 	vds	string
 // 	id	string
 // }
-
-const allowedSymbolsPattern = `^[-\w]+$`
-
-var allowedSymbolsRegexp = regexp.MustCompile(allowedSymbolsPattern)
 
 type VolumeDesc struct {
 	name string
@@ -82,40 +77,6 @@ func NewVolumeDescOfName(name string) *VolumeDesc {
 		vd.name = csiName
 	}
 	return &vd
-}
-
-// NewVolumeDescFromCSIID reads the ID of a volume that came in through a
-// CSI request. The plugin does not control such an ID: it comes back from
-// Kubernetes in every later request, and anyone allowed to create a static
-// PersistentVolume can put any string there. So it is checked against the
-// rules the appliance has for the name of a zvol or a NAS volume, and an ID
-// that breaks them is refused with InvalidArgument before any REST call.
-func NewVolumeDescFromCSIID(csiid string) (*VolumeDesc, error) {
-	if err := checkApplianceName(csiid); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "Volume ID %q is refused: %s", csiid, err.Error())
-	}
-	return NewVolumeDescFromVDS(csiid)
-}
-
-// The rules for the name of a zvol, a clone, a NAS volume and a NAS clone
-// on the appliance. It refuses any other character, and a name of more than
-// 132; 131 keeps one character of margin.
-const maxApplianceName = 131
-
-var applianceNameRegexp = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
-// checkApplianceName says why a name cannot be the name of a volume on the
-// appliance, and nil for one that can.
-func checkApplianceName(name string) error {
-	switch {
-	case name == "":
-		return fmt.Errorf("it is empty")
-	case len(name) > maxApplianceName:
-		return fmt.Errorf("it has %d characters, and a name on the appliance has at most %d", len(name), maxApplianceName)
-	case !applianceNameRegexp.MatchString(name):
-		return fmt.Errorf("a name on the appliance holds only a-z, A-Z, 0-9, _ and -")
-	}
-	return nil
 }
 
 func (vid *VolumeDesc) Name() string {

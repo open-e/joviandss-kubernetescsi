@@ -69,13 +69,6 @@ func NewSnapshotDescFromSDS(ld LunDesc, sds string) (*SnapshotDesc, error) {
 	return &sd, nil
 }
 
-// NewSnapshotDescFromCSIID reads a snapshot ID, which is the snapshot's
-// name on the appliance and holds no name of its volume. The descriptor
-// has no volume: the search of the pool for the name gives it one.
-func NewSnapshotDescFromCSIID(csiid string) (*SnapshotDesc, error) {
-	return NewSnapshotDescFromSDS(nil, csiid)
-}
-
 func (ps *SnapshotDesc) String() string {
 	return ps.CSIID()
 }

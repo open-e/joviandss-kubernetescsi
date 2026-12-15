@@ -292,6 +292,41 @@ func (cp *ControllerPlugin) getRandomPassword(l int) (s string) {
 // 	return v, nil
 // }
 
+// idRefused answers InvalidArgument to an ID that is missing, or whose
+// prefix the plugin reads and whose rest does not fit that prefix or that
+// has more than 128 bytes. It is nil for any other ID: each call answers an
+// ID the plugin cannot have made in its own way.
+func idRefused(what, id string, st jcom.IDState) error {
+	switch st {
+	case jcom.IDMissing:
+		return status.Errorf(codes.InvalidArgument, "%s missing in request", what)
+	case jcom.IDBadForm:
+		return status.Errorf(codes.InvalidArgument, "%s %q does not fit the form of its prefix, or has more than 128 bytes", what, id)
+	}
+	return nil
+}
+
+// sourceIDRefused reads the ID of a new volume's source, before any request
+// goes to the appliance. A source that the plugin cannot have made does not
+// exist: NotFound.
+func sourceIDRefused(src *csi.VolumeContentSource) error {
+	var what, id string
+	var st jcom.IDState
+	if s := src.GetSnapshot(); s != nil {
+		what, id = "Source snapshot ID", s.GetSnapshotId()
+		_, st = jdrvr.NewSnapshotDescFromCSIID(id)
+	} else if v := src.GetVolume(); v != nil {
+		what, id = "Source volume ID", v.GetVolumeId()
+		_, st = jdrvr.NewVolumeDescFromCSIID(id)
+	} else {
+		return nil
+	}
+	if st == jcom.IDNotOurs {
+		return status.Errorf(codes.NotFound, "%s %q not found: the plugin gives no such ID", what, id)
+	}
+	return idRefused(what, id, st)
+}
+
 func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.VolumeDesc, capr *csi.CapacityRange, vSource *csi.VolumeContentSource) (volumeSize int64, csierr error) {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(log.Fields{
@@ -305,8 +340,8 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 		if srcSnapshot := vSource.GetSnapshot(); srcSnapshot != nil {
 			// Snapshot
 			sourceSnapshotID := srcSnapshot.GetSnapshotId()
-			sd, lerr := jdrvr.NewSnapshotDescFromCSIID(sourceSnapshotID)
-			if lerr == nil {
+			sd, st := jdrvr.NewSnapshotDescFromCSIID(sourceSnapshotID)
+			if st == jcom.IDOK {
 				// the ID names no volume: the search of the pool finds it.
 				// The pool's list shows a new snapshot a moment after its
 				// create, so a search that finds nothing is sent again.
@@ -328,8 +363,8 @@ func (cp *ControllerPlugin) createNewVolume(ctx context.Context, nvd *jdrvr.Volu
 			// Volume
 			sourceVolumeID := srcVolume.GetVolumeId()
 			// Check if volume exists
-			vd, csierr := jdrvr.NewVolumeDescFromVDS(sourceVolumeID)
-			if csierr == nil {
+			vd, st := jdrvr.NewVolumeDescFromCSIID(sourceVolumeID)
+			if st == jcom.IDOK {
 				l.Debugf("Creating volume %s from volume %s", nvd.Name(), vd.Name())
 				err = cp.d.CreateVolumeFromVolume(ctx, cp.pool, vd, nvd)
 			} else {
@@ -499,6 +534,9 @@ func (cp *ControllerPlugin) CreateVolume(ctx context.Context, req *csi.CreateVol
 	if caps == nil {
 		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities missing in request")
 	}
+	if err = sourceIDRefused(req.GetVolumeContentSource()); err != nil {
+		return nil, err
+	}
 
 	// volumeSize := req.GetCapacityRange().GetRequiredBytes()
 	maxVSize := req.GetCapacityRange().GetLimitBytes()
@@ -555,7 +593,7 @@ func (cp *ControllerPlugin) DeleteVolume(ctx context.Context, req *csi.DeleteVol
 		return nil, err
 	}
 
-	if vd, rerr := jdrvr.NewVolumeDescFromVDS(req.VolumeId); rerr == nil {
+	if vd, st := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId()); st == jcom.IDOK {
 
 		l.Debugf("Deleting volume %s", vd.Name())
 
@@ -573,8 +611,12 @@ func (cp *ControllerPlugin) DeleteVolume(ctx context.Context, req *csi.DeleteVol
 				return nil, status.Error(codes.Internal, err.Error())
 			}
 		}
+	} else if st == jcom.IDNotOurs {
+		// no volume has an ID the plugin cannot have made
+		l.Warnf("Volume ID %q is not one the plugin makes: no such volume exists", req.GetVolumeId())
+		return &csi.DeleteVolumeResponse{}, nil
 	} else {
-		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("Volume id %s has wrong name format", req.VolumeId))
+		return nil, idRefused("Volume ID", req.GetVolumeId(), st)
 	}
 }
 
@@ -646,9 +688,13 @@ func (cp *ControllerPlugin) CreateSnapshot(ctx context.Context, req *csi.CreateS
 
 	//////////////////////////////////////////////////////////////////////////////
 
-	vd, err := jdrvr.NewVolumeDescFromCSIID(req.GetSourceVolumeId())
-	if err != nil {
-		return nil, err
+	// CreateSnapshot answers InvalidArgument to a source ID it does not
+	// read, one the plugin cannot have made as well
+	vd, st := jdrvr.NewVolumeDescFromCSIID(req.GetSourceVolumeId())
+	if st == jcom.IDNotOurs {
+		return nil, status.Errorf(codes.InvalidArgument, "Source volume ID %q is not one the plugin makes", req.GetSourceVolumeId())
+	} else if st != jcom.IDOK {
+		return nil, idRefused("Source volume ID", req.GetSourceVolumeId(), st)
 	}
 	if len(req.GetName()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Snapshot name missing in request")
@@ -749,9 +795,14 @@ func (cp *ControllerPlugin) DeleteSnapshot(ctx context.Context, req *csi.DeleteS
 	}
 	//////////////////////////////////////////////////////////////////////////////
 
-	sd, err := jdrvr.NewSnapshotDescFromCSIID(req.GetSnapshotId())
-	if err != nil {
-		return nil, err
+	sd, st := jdrvr.NewSnapshotDescFromCSIID(req.GetSnapshotId())
+	if st == jcom.IDNotOurs {
+		// no snapshot has an ID the plugin cannot have given: a name that
+		// JovianDSS does not take for a snapshot
+		l.Warnf("Snapshot ID %q is not one the plugin gives: no such snapshot exists", req.GetSnapshotId())
+		return &csi.DeleteSnapshotResponse{}, nil
+	} else if st != jcom.IDOK {
+		return nil, idRefused("Snapshot ID", req.GetSnapshotId(), st)
 	}
 
 	// the ID names no volume: the search of the pool finds it. One search:
@@ -785,6 +836,16 @@ func (cp *ControllerPlugin) DeleteSnapshot(ctx context.Context, req *csi.DeleteS
 	return &csi.DeleteSnapshotResponse{}, nil
 }
 
+// noSnapshotsForID answers ListSnapshots for an ID it does not read: an
+// empty list for an ID the plugin cannot have made, which no snapshot and
+// no volume has, and InvalidArgument for any other.
+func noSnapshotsForID(resp *csi.ListSnapshotsResponse, what, id string, st jcom.IDState) (*csi.ListSnapshotsResponse, error) {
+	if st == jcom.IDNotOurs {
+		return resp, nil
+	}
+	return nil, idRefused(what, id, st)
+}
+
 // ListSnapshots return the list of valid snapshots
 func (cp *ControllerPlugin) ListSnapshots(ctx context.Context, req *csi.ListSnapshotsRequest) (rsp *csi.ListSnapshotsResponse, err error) {
 	var rErr jrest.RestError
@@ -811,9 +872,10 @@ func (cp *ControllerPlugin) ListSnapshots(ctx context.Context, req *csi.ListSnap
 	if len(sourceVolumeId) > 0 && len(snapshotId) == 0 {
 		l.Debugf("for volume %s", sourceVolumeId)
 		// the source volume ID is the exact name of any volume of the pool,
-		// whoever named it
+		// whoever named it; one that no volume can have names none
 		if !jcom.ReadSourceVolumeID(sourceVolumeId) {
-			return nil, status.Errorf(codes.InvalidArgument, "Source volume ID %q is no name of a volume", sourceVolumeId)
+			l.Debugf("Source volume ID %q is no name of a volume: no snapshots", sourceVolumeId)
+			return &resp, nil
 		} else {
 			vd := jdrvr.NewVolumeDescOfName(sourceVolumeId)
 			// the token of the list of this volume's snapshots, and of no other
@@ -842,9 +904,15 @@ func (cp *ControllerPlugin) ListSnapshots(ctx context.Context, req *csi.ListSnap
 			}
 		}
 	} else if len(snapshotId) > 0 {
-		if sd, err := jdrvr.NewSnapshotDescFromCSIID(snapshotId); err != nil {
-			return nil, err
+		if sd, st := jdrvr.NewSnapshotDescFromCSIID(snapshotId); st != jcom.IDOK {
+			return noSnapshotsForID(&resp, "Snapshot ID", snapshotId, st)
 		} else {
+			// the source volume ID is read before the search: one that no
+			// volume can have names none, and no request is sent for it
+			if len(sourceVolumeId) > 0 && !jcom.ReadSourceVolumeID(sourceVolumeId) {
+				l.Debugf("Source volume ID %q is no name of a volume: no snapshots", sourceVolumeId)
+				return &resp, nil
+			}
 			// the ID names no volume: the search of the pool finds it. One
 			// search: one that finds nothing means that there is no snapshot.
 			if sd, err = cp.snapshotByID(ctx, sd.SDS(), 1); err != nil {
@@ -911,20 +979,24 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
 		req.GetVolumeCapability().GetAccessMode().GetMode(), req.GetVolumeCapability().GetBlock() != nil)
 	var err error
 
-	vd, err := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId())
-	if err != nil {
-		return nil, err
+	// the missing fields first, then the ID the plugin does not read
+	vd, st := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId())
+	switch {
+	case st == jcom.IDMissing:
+		return nil, idRefused("Volume ID", req.GetVolumeId(), st)
+	case len(req.GetNodeId()) == 0:
+		return nil, status.Error(codes.InvalidArgument, "Node ID missing in request")
+	case req.GetVolumeCapability() == nil:
+		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities missing in request")
+	case st == jcom.IDNotOurs:
+		return nil, status.Errorf(codes.NotFound, "Volume %q not found: the plugin makes no such ID", req.GetVolumeId())
+	case st == jcom.IDBadForm:
+		return nil, idRefused("Volume ID", req.GetVolumeId(), st)
 	}
 	roMode := req.GetReadonly()
 
 	//////////////////////////////////////////////////////////////////////////////
 	/// Checks
-
-	// TODO: verify capabiolity
-	caps := req.GetVolumeCapability()
-	if caps == nil {
-		return nil, status.Error(codes.InvalidArgument, "Volume Capabilities missing in request")
-	}
 
 	if false == cp.capSupported(csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME) {
 		err = status.Errorf(codes.Internal, "Capability is not supported.")
@@ -986,8 +1058,12 @@ func (cp *ControllerPlugin) ControllerUnpublishVolume(ctx context.Context, req *
 
 	l.Debugf("ControllerUnpublishVolume: volume %s, node %s", req.GetVolumeId(), req.GetNodeId())
 
-	if vd, err := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId()); err != nil {
-		return nil, err
+	if vd, st := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId()); st == jcom.IDNotOurs {
+		// no volume has an ID the plugin cannot have made, so none is published
+		l.Warnf("Volume ID %q is not one the plugin makes: no such volume is published", req.GetVolumeId())
+		return &csi.ControllerUnpublishVolumeResponse{}, nil
+	} else if st != jcom.IDOK {
+		return nil, idRefused("Volume ID", req.GetVolumeId(), st)
 	} else {
 		rErr := cp.d.UnpublishVolume(ctx, cp.pool, cp.iqnPrefix, vd)
 		switch jrest.ErrCode(rErr) {
@@ -1009,9 +1085,11 @@ func (cp *ControllerPlugin) ValidateVolumeCapabilities(ctx context.Context, req 
 	ctx = jcom.WithLogger(ctx, l)
 	supported := true
 
-	vd, err := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId())
-	if err != nil {
-		return nil, err
+	vd, st := jdrvr.NewVolumeDescFromCSIID(req.GetVolumeId())
+	if st == jcom.IDNotOurs {
+		return nil, status.Errorf(codes.NotFound, "Volume %q not found: the plugin makes no such ID", req.GetVolumeId())
+	} else if st != jcom.IDOK {
+		return nil, idRefused("Volume ID", req.GetVolumeId(), st)
 	}
 
 	_, rErr := cp.d.GetVolume(ctx, cp.pool, vd)
