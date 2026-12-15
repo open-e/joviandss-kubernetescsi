@@ -158,10 +158,13 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 				cfg.ISCSIEndpointCfg.Iqn = "iqn.csi.2019-04"
 			}
 			if err = checkIQNPrefix(cfg.ISCSIEndpointCfg.Iqn); err != nil {
-				cp.le.Errorf("%s", err.Error())
 				return err
 			}
 			cp.iqnPrefix = cfg.ISCSIEndpointCfg.Iqn
+		} else {
+			// without it there is no driver, and the first call that needs
+			// one would crash the controller
+			return status.Errorf(codes.InvalidArgument, "iscsi: the configuration has no iscsi section, and the iSCSI build needs one")
 		}
 	} else if jcom.PluginProtocol == jcom.NFS {
 		cp.le.Debug("Plugin protocol NFS")

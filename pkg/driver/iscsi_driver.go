@@ -403,7 +403,10 @@ func (d *CSIISCSiDriver) volumeSnapshots(ctx context.Context, pool string, vd *V
 
 func NewJovianDSSCSIISCSiDriver(cfg *jcom.RestEndpointCfg, l *logrus.Entry) (d CSIDriver, err error) {
 	var drvr CSIISCSiDriver
-	jrest.SetupEndpoint(&drvr.re, cfg, l)
+	// a REST client that cannot be set up fails the start
+	if err = jrest.SetupEndpoint(&drvr.re, cfg, l); err != nil {
+		return nil, err
+	}
 
 	return &drvr, nil
 }

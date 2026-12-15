@@ -40,14 +40,18 @@ func main() {
 	l.Debugf("Version %s", jcom.Version)
 
 	if err := jcom.InitVars(); err != nil {
-		l.Error(err)
-		return
+		l.Errorf("Unable to start: %s", err)
+		os.Exit(1)
 	}
 	l.Debugf("Version %s", jcom.Version)
 	l.Debugf("Driver %s", jcom.PluginProtocol)
 
-	routine(cfg, l)
-	os.Exit(0)
+	// A setup that fails ends the process: its error is logged here, once,
+	// and the status is not 0.
+	if err := routine(cfg, l); err != nil {
+		l.Errorf("Unable to start: %s", err)
+		os.Exit(1)
+	}
 }
 
 func initLogging(logLevel string, toFile string) *logrus.Entry {
@@ -99,6 +103,12 @@ func handleArgs() *jcom.JovianDSSCfg {
 	flag.StringVar(&logPath, "logpath", "", "Log file location")
 	flag.Parse()
 
+	// The controller reads its pool and its appliance from the configuration.
+	if startController && len(configPath) == 0 {
+		fmt.Fprintln(os.Stderr, "--config: the controller needs the path of its configuration file")
+		os.Exit(1)
+	}
+
 	if len(configPath) > 0 {
 		var cfg jcom.JovianDSSCfg
 		if err := jcom.SetupConfig(configPath, &cfg); err != nil {
@@ -110,9 +120,12 @@ func handleArgs() *jcom.JovianDSSCfg {
 	return nil
 }
 
-func routine(cfg *jcom.JovianDSSCfg, l *logrus.Entry) {
+func routine(cfg *jcom.JovianDSSCfg, l *logrus.Entry) error {
 	l.Debug("Start app")
-	jdss, _ := pluginserver.GetPluginServer(cfg, l, &netType, &address, startController, startNode, startIdentity)
+	jdss, err := pluginserver.GetPluginServer(cfg, l, &netType, &address, startController, startNode, startIdentity)
+	if err != nil {
+		return err
+	}
 
-	jdss.Run()
+	return jdss.Run()
 }

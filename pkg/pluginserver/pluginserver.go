@@ -19,6 +19,7 @@ package pluginserver
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 
@@ -49,16 +50,16 @@ func GetPluginServer(cfg *jcom.JovianDSSCfg, l *logrus.Entry, netType *string, a
 	s.l = l
 	if *netType == "unix" {
 		if err := os.Remove(*addr); err != nil && !os.IsNotExist(err) {
-			s.l.Warnf("Unable to clear unix socket %s. Error: %s", *addr, err)
-			return nil, err
+			return nil, fmt.Errorf("unable to clear unix socket %s: %w", *addr, err)
 		}
 	}
 
+	// The errors are returned, not logged: main logs the one that ends the
+	// process.
 	listener, err := net.Listen(*netType, *addr)
 	s.listener = &listener
 	if err != nil {
-		s.l.Warnf("Unable to start listening socket %s %s. Error %s", *netType, *addr, err)
-		return nil, err
+		return nil, fmt.Errorf("unable to start listening socket %s %s: %w", *netType, *addr, err)
 	}
 
 	s.server = grpc.NewServer(grpc.UnaryInterceptor(s.grpcErrorHandler), grpc.MaxConcurrentStreams(128))
@@ -81,16 +82,14 @@ func GetPluginServer(cfg *jcom.JovianDSSCfg, l *logrus.Entry, netType *string, a
 			csi.RegisterControllerServer(s.server, &cp)
 
 		} else {
-			l.Warnf("Unable to create Controller Plugin: %s", err)
-			return nil, err
+			return nil, fmt.Errorf("unable to create Controller Plugin: %w", err)
 		}
 
 	}
 
 	if nodeSrv {
 		if np, err := jnode.GetNodePlugin(l); err != nil {
-			l.Warnf("Unable to create Node Plugin: %s", err.Error())
-			return nil, err
+			return nil, fmt.Errorf("unable to create Node Plugin: %w", err)
 		} else {
 			l.Debug("Register Node Plugin")
 
@@ -102,12 +101,8 @@ func GetPluginServer(cfg *jcom.JovianDSSCfg, l *logrus.Entry, netType *string, a
 }
 
 func (s *PluginServer) Run() (err error) {
-	err = s.server.Serve(*s.listener)
-	if err != nil {
-		s.l.WithFields(logrus.Fields{
-			"func": "Run",
-		}).Warnf("Unable to start listening on socket: %s", err)
-		return err
+	if err = s.server.Serve(*s.listener); err != nil {
+		return fmt.Errorf("unable to serve on socket: %w", err)
 	}
 	return nil
 }
