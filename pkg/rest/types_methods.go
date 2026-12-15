@@ -350,6 +350,10 @@ func (t *ResourceTarget) checkRequired(keys map[string]json.RawMessage) error {
 	return requireKeys(keys, "active")
 }
 
+func (t *ResourceTargetLun) checkRequired(keys map[string]json.RawMessage) error {
+	return requireKeys(keys, "name", "lun", "mode")
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // Share
 

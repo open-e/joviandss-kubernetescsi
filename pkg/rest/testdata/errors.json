@@ -2423,6 +2423,34 @@
   "code_before": "ResourceBusy"
  },
  {
+  "call": "GetTargetLuns",
+  "kind": "ItemNotFoundErrorTargetNotExists",
+  "status": 404,
+  "class": "opene.exceptions.ItemNotFoundError",
+  "errno": "missing",
+  "pattern": "^Target [\\s\\S]* not exists\\.$",
+  "file": "errors/GetTargetLuns/404_ItemNotFoundErrorTargetNotExists.json",
+  "recorded": "20261107-010938 crude/iscsi-lun-delete-target.hurl: after-list-luns",
+  "code": 15,
+  "code_name": "ResourceDNETarget",
+  "kind_code": 4010,
+  "code_before": "new call"
+ },
+ {
+  "call": "GetTargetLuns",
+  "kind": "ItemNotFoundErrorTargetPartitionNotExists",
+  "status": 404,
+  "class": "opene.exceptions.ItemNotFoundError",
+  "errno": "missing",
+  "pattern": "^Target partition: [\\s\\S]* not exists\\.$",
+  "file": "errors/GetTargetLuns/404_ItemNotFoundErrorTargetPartitionNotExists.json",
+  "recorded": "20261107-010938 crude/pool-missing.hurl: get-san-iscsi-targets-targetname-luns-1",
+  "code": 17,
+  "code_name": "ResourceDNEPool",
+  "kind_code": 4011,
+  "code_before": "new call"
+ },
+ {
   "call": "DettachVolumeFromTarget",
   "kind": "ItemNotFoundErrorTargetNotExists",
   "status": 404,

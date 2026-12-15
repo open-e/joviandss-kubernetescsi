@@ -740,12 +740,20 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 		code := rErr.GetCode()
 		switch code {
 		case jrest.RestErrorResourceDNEVolume:
-			d.re.DeleteTarget(ctx, pool, tname)
+			// the target was made for a volume that does not exist: it
+			// goes, by the IQN it was made under
+			d.re.DeleteTarget(ctx, pool, iqn)
 			return nil, rErr
-		case jrest.RestErrorResourceBusy:
-			// According to specification from
-			// TODO: check that resource indeed properly assigned and continue if everything is ok
-			l.Debugf("Volume %s already attached", ld.Name())
+		case jrest.RestErrorResourceBusy, jrest.RestErrorResourceExists:
+			// A repeated publish sends the same attach again, and
+			// JovianDSS refuses it: busy, "Volume ... is already used",
+			// in the recordings, or ResourceExists, "LUN 0 is already
+			// used in ..." (question 87). The target's volumes tell
+			// whether this volume is attached already.
+			if aErr := d.attachedAlready(ctx, pool, iqn, ld, lunID, mode, rErr); aErr != nil {
+				return nil, aErr
+			}
+			l.Debugf("Volume %s already attached to target %s as LUN %d in mode %s", ld.Name(), iqn, lunID, mode)
 		default:
 			return nil, rErr
 		}
@@ -755,24 +763,62 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 	iContext["target"] = tname
 	iContext["lun"] = fmt.Sprintf("%d", lunID)
 
-	for i := 0; i < 3; i++ {
-		target, rErr := d.re.GetTarget(ctx, pool, iqn)
+	// wait for the target as long as the call lasts, and 60 seconds at most
+	// for a call that carries no deadline
+	wctx := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		wctx, cancel = context.WithTimeout(ctx, targetWaitWithoutDeadline)
+		defer cancel()
+	}
+	for {
+		target, rErr := d.re.GetTarget(wctx, pool, iqn)
 		switch jrest.ErrCode(rErr) {
 		case jrest.RestErrorOk:
-			if target.Active == true {
+			if target.Active {
 				return &iContext, nil
 			}
-		case jrest.RestErrorResourceDNE:
-			// According to specification from
-			time.Sleep(time.Second)
-			continue
+		case jrest.RestErrorResourceDNETarget:
+			// not there yet
 		default:
-			continue
+			return nil, rErr
+		}
+		select {
+		case <-wctx.Done():
+			return nil, jrest.GetError(jrest.RestErrorRequestTimeout, fmt.Sprintf("Unable to ensure that target %s is up and running: %s", iqn, wctx.Err()))
+		case <-time.After(time.Second):
 		}
 	}
-
-	return nil, jrest.GetError(jrest.RestErrorRequestTimeout, fmt.Sprintf("Unable to ensure that target %s is up and running", iqn))
 }
+
+// attachedAlready tells, after an attach was refused with attachErr,
+// whether the volume ld is on the target iqn as LUN lunID in mode: it
+// answers nil then, and the publish goes on. A volume there in another
+// mode answers ResourceExists, which ControllerPublishVolume answers
+// AlreadyExists, and names both modes. A volume that is not there as that
+// LUN answers attachErr, and a failed read its own error.
+func (d *CSIISCSiDriver) attachedAlready(ctx context.Context, pool string, iqn string, ld LunDesc, lunID int, mode string, attachErr jrest.RestError) jrest.RestError {
+	luns, lErr := d.re.GetTargetLuns(ctx, pool, iqn)
+	if lErr != nil {
+		return lErr
+	}
+	for _, lun := range luns {
+		if lun.Name != ld.VDS() || lun.Lun != int64(lunID) {
+			continue
+		}
+		if lun.Mode == mode {
+			return nil
+		}
+		return jrest.GetError(jrest.RestErrorResourceExists,
+			fmt.Sprintf("Volume %s is published on target %s in mode %s, and the request asks for mode %s", ld.Name(), iqn, lun.Mode, mode))
+	}
+	return attachErr
+}
+
+// targetWaitWithoutDeadline is how long PublishVolume waits for its target
+// when its call carries no deadline: the --timeout that the manifests give
+// the attacher.
+const targetWaitWithoutDeadline = 60 * time.Second
 
 func (d *CSIISCSiDriver) UnpublishVolume(ctx context.Context, pool string, prefix string, ld LunDesc) (rErr jrest.RestError) {
 	l := jcom.LFC(ctx)

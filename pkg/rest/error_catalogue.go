@@ -815,6 +815,14 @@ var attachVolumeToTargetErrors = []errorEntry{
 	kindValidationError_6317af.means(RestErrorFailureUnknown),
 }
 
+// GetTargetLuns, GET pools/<poolname>/san/iscsi/targets/<targetname>/luns.
+var getTargetLunsErrors = []errorEntry{
+	// before these, whose patterns match this message too:
+	//   ItemNotFoundErrorTargetNotExists
+	kindItemNotFoundErrorTargetPartitionNotExists.means(RestErrorResourceDNEPool), // the pool is missing
+	kindItemNotFoundErrorTargetNotExists.means(RestErrorResourceDNETarget),        // the target is missing
+}
+
 // DettachVolumeFromTarget, DELETE pools/<poolname>/san/iscsi/targets/<targetname>/luns/<zvol>.
 var dettachVolumeFromTargetErrors = []errorEntry{
 	// before these, whose patterns match this message too:
@@ -1052,6 +1060,7 @@ var errorCatalogue = map[string][]errorEntry{
 	"CreateTarget":                 createTargetErrors,
 	"DeleteTarget":                 deleteTargetErrors,
 	"AttachVolumeToTarget":         attachVolumeToTargetErrors,
+	"GetTargetLuns":                getTargetLunsErrors,
 	"DettachVolumeFromTarget":      dettachVolumeFromTargetErrors,
 	"GetNASVolume":                 getNASVolumeErrors,
 	"CreateNASVolume":              createNASVolumeErrors,

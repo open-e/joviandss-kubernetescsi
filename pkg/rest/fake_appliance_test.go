@@ -180,6 +180,7 @@ func (app *fakeAppliance) calls() map[string]func() RestError {
 		"AttachVolumeToTarget": func() RestError {
 			return ep.AttachVolumeToTarget(ctx, "Pool-0", "iqn.2026-11.com.example:t", &TargetLunDescriptor{Name: "v"})
 		},
+		"GetTargetLuns": func() RestError { _, e := ep.GetTargetLuns(ctx, "Pool-0", "iqn.2026-11.com.example:t"); return e },
 		"DettachVolumeFromTarget": func() RestError {
 			return ep.DettachVolumeFromTarget(ctx, "Pool-0", "iqn.2026-11.com.example:t", "v")
 		},

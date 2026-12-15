@@ -117,6 +117,7 @@ var replyTypes = map[string]struct {
 	"ResourceSnapshotShort":        {decoderOf[ResourceSnapshotShort](), []string{"name", "parent.name", "parent.type", "properties.creation", "properties.guid"}, nil},
 	"ResourceVolumeSnapshotClones": {decoderOf[ResourceVolumeSnapshotClones](), []string{"name"}, nil},
 	"ResourceTarget":               {decoderOf[ResourceTarget](), []string{"active"}, nil},
+	"ResourceTargetLun":            {decoderOf[ResourceTargetLun](), []string{"name", "lun", "mode"}, nil},
 	"ResourceNASVolume":            {decoderOf[ResourceNASVolume](), []string{"name"}, nil},
 	"ResourceNASVolumeSnapshot":    {decoderOf[ResourceNASVolumeSnapshot](), []string{"name", "creation"}, []string{"creation"}},
 	"ResourceNASSnapshotShort":     {decoderOf[ResourceNASSnapshotShort](), []string{"name", "parent.name", "parent.type", "properties.creation", "properties.guid"}, nil},

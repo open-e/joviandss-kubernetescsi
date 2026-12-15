@@ -56,6 +56,7 @@ var callRequests = map[string]struct {
 	"CreateTarget":                 {"POST", "/api/v4/pools/Pool-0/san/iscsi/targets", []int{201, 200}},
 	"DeleteTarget":                 {"DELETE", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget, []int{204}},
 	"AttachVolumeToTarget":         {"POST", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget + "/luns", []int{201, 200}},
+	"GetTargetLuns":                {"GET", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget + "/luns", []int{200}},
 	"DettachVolumeFromTarget":      {"DELETE", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget + "/luns/v", []int{204}},
 	"GetNASVolume":                 {"GET", "/api/v4/pools/Pool-0/nas-volumes/d", []int{200}},
 	"CreateNASVolume":              {"POST", "/api/v4/pools/Pool-0/nas-volumes", []int{201, 200}},
