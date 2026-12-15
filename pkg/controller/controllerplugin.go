@@ -918,44 +918,51 @@ func (cp *ControllerPlugin) ListSnapshots(ctx context.Context, req *csi.ListSnap
 			}
 		}
 	} else if len(snapshotId) > 0 {
-		if sd, st := jdrvr.NewSnapshotDescFromCSIID(snapshotId); st != jcom.IDOK {
-			return noSnapshotsForID(&resp, "Snapshot ID", snapshotId, st)
-		} else {
-			// the source volume ID is read before the search: one that no
-			// volume can have names none, and no request is sent for it
-			if len(sourceVolumeId) > 0 && !jcom.ReadSourceVolumeID(sourceVolumeId) {
-				l.Debugf("Source volume ID %q is no name of a volume: no snapshots", sourceVolumeId)
-				return &resp, nil
-			}
-			// the ID names no volume: the search of the pool finds it. One
-			// search: one that finds nothing means that there is no snapshot.
-			if sd, err = cp.snapshotByID(ctx, sd.SDS(), 1); err != nil {
-				return nil, err
-			} else if sd == nil {
-				return &resp, nil
-			}
-			ld := sd.GetVD()
-			if len(sourceVolumeId) > 0 && sourceVolumeId != ld.CSIID() {
-				return nil, status.Errorf(codes.FailedPrecondition, "Specified snapshot %s with id %s is not related to volume %s with id %s", sd.Name(), sd.CSIID(), ld.Name(), ld.CSIID())
-			}
-			if snap, rErr := cp.d.GetSnapshot(ctx, cp.pool, ld, sd); rErr != nil {
-				if jrest.ErrCode(rErr) == jrest.RestErrorResourceDNE {
-					return nil, status.Error(codes.InvalidArgument, rErr.Error())
-				}
-
-				entry := csi.ListSnapshotsResponse_Entry{
-					Snapshot: &csi.Snapshot{
-						SnapshotId:     sd.CSIID(),
-						SourceVolumeId: ld.CSIID(),
-						CreationTime:   timestamppb.New(snap.Creation),
-						ReadyToUse:     true,
-					},
-				}
-				resp.Entries = append(resp.Entries, &entry)
-			}
-		}
-
+		// A request with a snapshot ID reads no starting token: no CO sends
+		// both.
 		l.Debugf("get snapshot %s", snapshotId)
+		sd, st := jdrvr.NewSnapshotDescFromCSIID(snapshotId)
+		if st != jcom.IDOK {
+			return noSnapshotsForID(&resp, "Snapshot ID", snapshotId, st)
+		}
+		// the source volume ID is read before the search: one that no
+		// volume can have names none, and no request is sent for it
+		if len(sourceVolumeId) > 0 && !jcom.ReadSourceVolumeID(sourceVolumeId) {
+			l.Debugf("Source volume ID %q is no name of a volume: no snapshots", sourceVolumeId)
+			return &resp, nil
+		}
+		// The search of the pool gives the snapshot and the volume it belongs
+		// to. One search: one that finds nothing means that there is no
+		// snapshot (question 145).
+		snap, found, rErr := jdrvr.SnapshotByID(ctx, cp.d, cp.pool, sd.SDS(), 1)
+		if rErr != nil {
+			return nil, status.Errorf(codes.Internal, "Unable to complete listing request: %s", rErr.Error())
+		}
+		// A snapshot that does not exist, or one of another volume than the
+		// source volume the request names: no snapshot passes both filters.
+		// The source volume ID is compared with the exact name of the
+		// entry's volume (question 142).
+		if !found || (len(sourceVolumeId) > 0 && sourceVolumeId != snap.Parent.Name) {
+			return &resp, nil
+		}
+		// An entry that the lists leave out is left out here as well: a
+		// volume's name that is no ID, a name that ends in a space
+		// (questions 140 and 142).
+		if !jcom.SnapshotListed(snap.Parent.Name, snap.Name) {
+			l.Debugf("Snapshot %q of volume %q is not listed: no snapshots", snap.Name, snap.Parent.Name)
+			return &resp, nil
+		}
+		// both IDs are the names of the entry
+		sd = jdrvr.NewSnapshotDescOfNames(snap.Parent.Name, snap.Name)
+		resp.Entries = append(resp.Entries, &csi.ListSnapshotsResponse_Entry{
+			Snapshot: &csi.Snapshot{
+				SnapshotId:     sd.CSIID(),
+				SourceVolumeId: sd.GetVD().CSIID(),
+				CreationTime:   timestamppb.New(snap.Properties.GetCreation()),
+				ReadyToUse:     true,
+			},
+		})
+		return &resp, nil
 	} else {
 		l.Debugln("listing all snapshots")
 		token, rErr = jdrvr.NewCSIListingTokenFromTokenString(startingToken, jdrvr.SnapshotsList())
@@ -975,7 +982,6 @@ func (cp *ControllerPlugin) ListSnapshots(ctx context.Context, req *csi.ListSnap
 			}
 		}
 	}
-	return nil, nil
 }
 
 // ControllerPublishVolume create iscsi target for the volume
