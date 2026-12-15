@@ -20,6 +20,7 @@ package node
 import (
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	log "github.com/sirupsen/logrus"
@@ -42,6 +43,10 @@ type NodePlugin struct {
 	// cfg *NodeCfg
 	l       *log.Entry
 	mounter mount.Interface
+
+	// The IDs of the volumes that a call works on, under volumesAccess.
+	volumesAccess    sync.Mutex
+	volumesInProcess map[string]bool
 }
 
 // GetNodePlugin inits NodePlugin
@@ -65,8 +70,35 @@ func GetNodePlugin(l *log.Entry) (*NodePlugin, error) {
 
 	mounter := mount.New("")
 	np.mounter = mounter
+	np.volumesInProcess = make(map[string]bool)
 	l.Debug("Init node plugin")
 	return &np, nil
+}
+
+// lockVolume takes the lock of a volume for one call. It answers Aborted while
+// another call holds it. An empty ID takes no lock: the calls answer it
+// InvalidArgument before they take the lock.
+func (np *NodePlugin) lockVolume(volumeID string) error {
+	if volumeID == "" {
+		return nil
+	}
+	np.volumesAccess.Lock()
+	defer np.volumesAccess.Unlock()
+	if np.volumesInProcess == nil {
+		np.volumesInProcess = make(map[string]bool)
+	}
+	if np.volumesInProcess[volumeID] {
+		return status.Errorf(codes.Aborted, "Volume %s is busy with another call", volumeID)
+	}
+	np.volumesInProcess[volumeID] = true
+	return nil
+}
+
+// unlockVolume releases the lock that lockVolume took.
+func (np *NodePlugin) unlockVolume(volumeID string) {
+	np.volumesAccess.Lock()
+	defer np.volumesAccess.Unlock()
+	delete(np.volumesInProcess, volumeID)
 }
 
 // NodeExpandVolume is not offered: NodeGetCapabilities does not list
@@ -135,6 +167,14 @@ func (np *NodePlugin) NodeStageVolume(
 		return nil, status.Errorf(codes.FailedPrecondition, "Volume capability: %s", reason)
 	}
 
+	// The volume's lock, once the request is checked and before any other
+	// action: the sessions and node records of its target, and its mounts,
+	// change under it alone (question 9).
+	if err := np.lockVolume(req.GetVolumeId()); err != nil {
+		return nil, err
+	}
+	defer np.unlockVolume(req.GetVolumeId())
+
 	var msg string
 	var err error
 	var exists bool
@@ -190,6 +230,14 @@ func (np *NodePlugin) NodeUnstageVolume(
 	if len(req.GetStagingTargetPath()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Staging target path missing in request")
 	}
+
+	// The volume's lock, once the request is checked and before any other
+	// action: the sessions and node records of its target, and its mounts,
+	// change under it alone (question 9).
+	if err := np.lockVolume(req.GetVolumeId()); err != nil {
+		return nil, err
+	}
+	defer np.unlockVolume(req.GetVolumeId())
 
 	// The iSCSI build checks the owner of each mount at the staging path
 	// before it unmounts it, and then logs out of the volume's target
@@ -251,6 +299,13 @@ func (np *NodePlugin) NodePublishVolume(
 		return nil, status.Error(codes.FailedPrecondition, "Staging target path not set")
 	}
 
+	// The volume's lock, once the request is checked and before any other
+	// action (question 9).
+	if err := np.lockVolume(req.GetVolumeId()); err != nil {
+		return nil, err
+	}
+	defer np.unlockVolume(req.GetVolumeId())
+
 	var msg string
 	var err error
 	var exists bool
@@ -308,6 +363,13 @@ func (np *NodePlugin) NodeUnpublishVolume(
 	if len(req.GetTargetPath()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Target path missing in request")
 	}
+
+	// The volume's lock, once the request is checked and before any other
+	// action (question 9).
+	if err := np.lockVolume(req.GetVolumeId()); err != nil {
+		return nil, err
+	}
+	defer np.unlockVolume(req.GetVolumeId())
 
 	if err := np.UnpublishVolume(ctx, req); err != nil {
 		return nil, callError(ctx, err)
