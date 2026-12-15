@@ -6,6 +6,14 @@ on 2026-11-02 from a read-only study of the code, the manifests, the docs,
 `review/` and `docs/design/`. Nothing was compiled or run, because the
 machine has no Go toolchain.
 
+ADR 0003 stage 8 updated two of them. [03](03-naming-and-identifiers.md)
+describes the names, IDs, targets and sizes of ADR 0003, apart from its
+section on listing tokens; in [04](04-request-flows.md) only the sentence
+on `node_id` of ControllerPublishVolume is updated. Everything else, and
+the other notes, are as written on 2026-11-02 about `11ffbfd`: so
+[05](05-rest-client.md) still shows the REST client on API v3, and
+[07](07-current-status-and-known-issues.md) the status of that day.
+
 Line numbers refer to `11ffbfd`. The older review
 (`review/2026-10-02-code-review.md`) and design 0002 use line numbers from
 the code before the merge, and many of them have moved.
@@ -17,7 +25,7 @@ the code before the merge, and many of them have moved.
 |---|---|---|
 | 01 | [Overview](01-overview.md) | What the plugin is, its parts and how they run in a cluster |
 | 02 | [Code map](02-code-map.md) | Packages, layers, key types, and which code is dead |
-| 03 | [Naming and identifiers](03-naming-and-identifiers.md) | How CSI names become JovianDSS names, and the reverse (`vp_`, `sb_`, IQN, share path, tokens) |
+| 03 | [Naming and identifiers](03-naming-and-identifiers.md) | How CSI names become JovianDSS names, and the reverse (`v_`, `sh_`, snapshot ID, IQN, share path, tokens) |
 | 04 | [Request flows](04-request-flows.md) | The steps of each CSI call, for iSCSI and for NFS |
 | 05 | [REST client](05-rest-client.md) | How the plugin talks to JovianDSS, the endpoints it uses, and how errors are mapped |
 | 06 | [Configuration and deployment](06-configuration-and-deployment.md) | Build, flags, config file, manifests, sidecars, Talos |
