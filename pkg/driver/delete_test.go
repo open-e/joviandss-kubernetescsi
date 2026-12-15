@@ -299,6 +299,30 @@ func TestNFSDeleteVolume(t *testing.T) {
 	}
 }
 
+// A zvol snapshot without clones is deleted with one request, which
+// JovianDSS answers 204 with no body: DeleteSnapshot returns no error, and
+// reads no code of the error it does not have (stage 1,
+// impl_plugin_driver_delete_snapshot_checks_error_before_its_code).
+func TestISCSIDeleteSnapshotWithoutClones(t *testing.T) {
+	vd := volumeA(t)
+	sd, err := NewSnapshotDescFromSDS(vd, "s_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newFakeAppliance(t)
+	d := app.iscsi()
+	app.on("DELETE", volASnaps+"/s_1", noContent)
+
+	if rerr := d.DeleteSnapshot(app.ctx, "Pool-0", vd, sd); rerr != nil {
+		t.Fatalf("DeleteSnapshot: %s", rerr.Error())
+	}
+	reqs := app.sent()
+	if got := lines(reqs); !reflect.DeepEqual(got, []string{"DELETE " + volASnaps + "/s_1"}) {
+		t.Errorf("the requests: %q", got)
+	}
+	noForcedUmount(t, reqs)
+}
+
 // When a zvol snapshot's delete is refused for its clones, the driver
 // deletes the clones made to attach the snapshot, and then the snapshot.
 // An error of the clone's delete keeps its meaning: a clone that is gone

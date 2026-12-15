@@ -260,7 +260,7 @@ func (np *NodePlugin) ISCSiStageVolume(ctx context.Context, req *csi.NodeStageVo
 			select {
 			case <-ctx.Done():
 				return status.FromContextError(ctx.Err()).Err()
-			case <-time.After(time.Second):
+			case <-time.After(loginRoundPause):
 			}
 		}
 		for _, p := range portals {
@@ -374,6 +374,10 @@ func checkPublishedFsType(pubContext map[string]string) error {
 // loginRounds is the most rounds of logins a stage tries while no address
 // of the target logs in (question 136).
 const loginRounds = 7
+
+// loginRoundPause is the time between two rounds of logins. The node's tests
+// shorten it.
+var loginRoundPause = time.Second
 
 // prepareRecord finds the node record of the target at portal, or creates it,
 // and sets its first login to give up after one login_timeout (question 136).

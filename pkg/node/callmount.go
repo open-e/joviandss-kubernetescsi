@@ -37,6 +37,10 @@ import (
 // stopped, when a process that left its group keeps that output open.
 const commandWaitDelay = 5 * time.Second
 
+// execCommand makes the command that command sets up. The node's tests put a
+// fake of each tool in its place.
+var execCommand = exec.CommandContext
+
 // command makes a command that ends with the call of ctx (questions 60 and
 // 129). It starts in a process group of its own, and when ctx is done its
 // Cancel kills the whole group, so that the children of the command, such as
@@ -44,7 +48,7 @@ const commandWaitDelay = 5 * time.Second
 // kernel ends only when that wait ends, and its call waits for it (question
 // 137).
 func command(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := execCommand(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		return killGroup(cmd.Process)
