@@ -866,7 +866,9 @@ func (cp *ControllerPlugin) DeleteVolume(ctx context.Context, req *csi.DeleteVol
 			return &csi.DeleteVolumeResponse{}, nil
 		} else {
 			switch err.GetCode() {
-			case jrest.RestErrorResourceBusy:
+			case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusyVolumeHasSnapshots:
+				// The driver returns the code of the volume's own snapshots
+				// as it is when the cleanup of the intermediate ones fails.
 				return nil, status.Error(codes.FailedPrecondition, err.Error())
 			case jrest.RestErrorResourceDNE:
 				l.Warnf("Volume %s was deleted before", vd)
