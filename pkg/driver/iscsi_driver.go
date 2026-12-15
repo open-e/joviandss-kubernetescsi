@@ -593,64 +593,85 @@ func (d *CSIISCSiDriver) DeleteSnapshot(ctx context.Context, pool string, ld Lun
 		return nil
 	}
 
-	var dvols []string
-	var dsnaps []string
-	var ncsi []string
-	var msg string
-
-	if err.GetCode() == jrest.RestErrorResourceBusy || err.GetCode() == jrest.RestErrorResourceBusySnapshotHasClones {
-		if clones, rErr := d.re.GetVolumeSnapshotClones(ctx, pool, ld.VDS(), sd.SDS()); rErr != nil {
-			return rErr
-		} else {
-			for _, clone := range clones {
-				if IsSDS(clone.Name) {
-					dsnaps = append(dsnaps, clone.Name)
-				} else if IsVDS(clone.Name) {
-					dvols = append(dvols, clone.Name)
-				} else {
-					ncsi = append(ncsi, clone.Name)
-				}
-			}
-		}
-	} else {
+	if jrest.ErrCode(err) != jrest.RestErrorResourceBusy && jrest.ErrCode(err) != jrest.RestErrorResourceBusySnapshotHasClones {
 		return err
 	}
 
-	if len(dsnaps) > 0 {
-		// force_umount false: a delete never detaches a zvol from its target;
-		// only DettachVolumeFromTarget does that.
-		forceUmount := false
-		delclone := jrest.DeleteVolumeDescriptor{ForceUmount: &forceUmount}
+	clones, rErr := d.re.GetVolumeSnapshotClones(ctx, pool, ld.VDS(), sd.SDS())
+	if rErr != nil {
+		return rErr
+	}
 
-		for _, snapclone := range dsnaps {
-			rErr := d.re.DeleteClone(ctx, pool, ld.VDS(), sd.SDS(), snapclone, delclone)
-			switch jrest.ErrCode(rErr) {
-			case jrest.RestErrorOk:
-			case jrest.RestErrorResourceDNE:
-				// the clone is gone already: nothing is in the way
-			case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusyVolumeHasSnapshots:
-				// the clone has clones or snapshots of its own
-				msg = fmt.Sprintf("Unable to delete snapshot %s with ID %s because it has volume associated with it %s that cant be deleted, please delete physical zvol first", sd.Name(), sd.CSIID(), snapclone)
-				return jrest.GetError(jrest.RestErrorResourceBusy, msg)
-			default:
-				// any other failure keeps its own meaning: a lost
-				// connection is not "busy"
-				return rErr
-			}
+	// the clones that keep the snapshot: every clone that is not an attach
+	// clone, and every attach clone that JovianDSS refuses to delete
+	var keep []string
+	var attach []string
+	for _, clone := range clones {
+		if isAttachClone(clone.Name) {
+			attach = append(attach, clone.Name)
+		} else {
+			keep = append(keep, clone.Name)
 		}
 	}
 
-	msg = fmt.Sprintf("Snapshot %s with ID %s is dependent upon by", sd.Name(), sd.CSIID())
-
-	if len(dvols) > 0 {
-		msg += fmt.Sprintf(" clones: %s", strings.Join(dvols[:], ","))
+	// the attach clones go first, whether or not another clone keeps the
+	// snapshot
+	delclone := jrest.DeleteVolumeDescriptor{ForceUmount: &forceUmount}
+	for _, ac := range attach {
+		rErr := d.re.DeleteClone(ctx, pool, ld.VDS(), sd.SDS(), ac, delclone)
+		switch jrest.ErrCode(rErr) {
+		case jrest.RestErrorOk, jrest.RestErrorResourceDNE:
+			// deleted, or gone already: nothing is in the way
+		case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusyVolumeHasSnapshots:
+			// the clone has clones or snapshots of its own
+			keep = append(keep, ac)
+		default:
+			// any other failure keeps its own meaning: a lost
+			// connection is not "busy"
+			return rErr
+		}
 	}
-	if len(ncsi) > 0 {
-		msg += fmt.Sprintf(" not CSI related clones: %s", strings.Join(ncsi[:], ","))
+
+	if len(keep) > 0 {
+		msg := fmt.Sprintf("Snapshot %s with ID %s is kept by its clones: %s", sd.Name(), sd.CSIID(), strings.Join(keep, ","))
+		return jrest.GetError(jrest.RestErrorResourceBusy, msg)
 	}
 
-	err = jrest.GetError(jrest.RestErrorResourceBusy, msg)
-	return err
+	return d.re.DeleteSnapshot(ctx, pool, ld.VDS(), sd.SDS(), deldata)
+}
+
+// isAttachClone reports whether a clone of a snapshot is one made to attach
+// that snapshot. Such a clone is named
+// se_<snapshot name>_<base32 of the volume's name>,
+// shv_<sanitized snapshot name>_<base32 of the snapshot name>_<base32 of the volume's name>,
+// or sj_ and the SHA-256 in upper-case hexadecimal. A name with one of these
+// prefixes whose rest does not fit is no attach clone.
+func isAttachClone(name string) bool {
+	switch {
+	case strings.HasPrefix(name, "se_"):
+		rest := name[len("se_"):]
+		i := strings.LastIndex(rest, "_")
+		return i > 0 && jcom.PlainName.MatchString(rest[:i]) && isBase32Name(rest[i+1:])
+	case strings.HasPrefix(name, "shv_"):
+		parts := strings.Split(name[len("shv_"):], "_")
+		n := len(parts)
+		if n < 3 || !isBase32Name(parts[n-1]) {
+			return false
+		}
+		snap, err := jcom.JBase32ToStr(parts[n-2])
+		return err == nil && snap != "" &&
+			jcom.NotPlain.ReplaceAllString(snap, "_") == strings.Join(parts[:n-2], "_")
+	case strings.HasPrefix(name, "sj_"):
+		return jcom.HashName.MatchString(name[len("sj_"):])
+	default:
+		return false
+	}
+}
+
+// isBase32Name reports whether s is the plugin's base32 of a name.
+func isBase32Name(s string) bool {
+	n, err := jcom.JBase32ToStr(s)
+	return err == nil && n != ""
 }
 
 func (d *CSIISCSiDriver) GetPool(ctx context.Context, pool string) (out *jrest.ResourcePool, err jrest.RestError) {

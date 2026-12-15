@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 	jrest "github.com/open-e/joviandss-kubernetescsi/pkg/rest"
 )
 
@@ -299,9 +300,11 @@ func TestNFSDeleteVolume(t *testing.T) {
 }
 
 // When a zvol snapshot's delete is refused for its clones, the driver
-// deletes the clones that carry a snapshot's name. An error of that delete
-// keeps its meaning: a clone that is gone is nothing in the way, and a
-// failure the plugin does not know is not "busy".
+// deletes the clones made to attach the snapshot, and then the snapshot.
+// An error of the clone's delete keeps its meaning: a clone that is gone
+// is nothing in the way, a clone that JovianDSS refuses to delete keeps
+// the snapshot and is named, and a failure the plugin does not know is
+// not "busy".
 func TestISCSIDeleteSnapshotCloneDeleteErrors(t *testing.T) {
 	vd := volumeA(t)
 	sd, err := NewSnapshotDescFromSDS(vd, "s_1")
@@ -309,35 +312,44 @@ func TestISCSIDeleteSnapshotCloneDeleteErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := volASnaps + "/s_1"
+	attach := "se_1_" + jcom.JBase32FromStr("v_a") // an attach clone of s_1
+	cloneDelete := "DELETE " + snap + "/clones/" + attach
 	for _, c := range []struct {
 		what        string
 		cloneDelete func(fakeRequest) (int, interface{})
 		code        int
-		cantDelete  bool
+		want        []string // the requests after the read of the clones
 	}{
-		{"the clone is gone already", notFound, jrest.RestErrorResourceBusy, false},
-		{"the clone is deleted", noContent, jrest.RestErrorResourceBusy, false},
-		{"the clone has snapshots of its own", hasChildren, jrest.RestErrorResourceBusy, true},
-		{"a failure no recording shows", somethingNew, jrest.RestErrorFailureUnknown, false},
+		{"the clone is gone already", notFound, jrest.RestErrorOk, []string{cloneDelete, "DELETE " + snap}},
+		{"the clone is deleted", noContent, jrest.RestErrorOk, []string{cloneDelete, "DELETE " + snap}},
+		{"the clone has snapshots of its own", hasChildren, jrest.RestErrorResourceBusy, []string{cloneDelete}},
+		{"a failure no recording shows", somethingNew, jrest.RestErrorFailureUnknown, []string{cloneDelete}},
 	} {
 		app := newFakeAppliance(t)
 		d := app.iscsi()
-		app.on("DELETE", snap, snapshotHasClones)
-		app.on("GET", snap+"/clones", func(fakeRequest) (int, interface{}) {
-			return 200, data([]object{{"name": "s_1", "full_name": "Pool-0/s_1", "is_clone": true}})
+		snapDeletes := 0
+		app.on("DELETE", snap, func(r fakeRequest) (int, interface{}) {
+			snapDeletes++
+			if snapDeletes == 1 {
+				return snapshotHasClones(r)
+			}
+			return 204, nil
 		})
-		app.on("DELETE", snap+"/clones/s_1", c.cloneDelete)
+		app.on("GET", snap+"/clones", func(fakeRequest) (int, interface{}) {
+			return 200, data([]object{{"name": attach, "full_name": "Pool-0/" + attach, "is_clone": true}})
+		})
+		app.on("DELETE", snap+"/clones/"+attach, c.cloneDelete)
 
 		rerr := d.DeleteSnapshot(app.ctx, "Pool-0", vd, sd)
-		if rerr == nil || rerr.GetCode() != c.code {
+		if jrest.ErrCode(rerr) != c.code {
 			t.Errorf("%s: error %v, want the code %d", c.what, rerr, c.code)
 			continue
 		}
-		if strings.Contains(rerr.Error(), "cant be deleted") != c.cantDelete {
-			t.Errorf("%s: the error is %q", c.what, rerr.Error())
+		if c.code == jrest.RestErrorResourceBusy && !strings.Contains(rerr.Error(), attach) {
+			t.Errorf("%s: the error %q does not name the clone", c.what, rerr.Error())
 		}
 		reqs := app.sent()
-		want := []string{"DELETE " + snap, "GET " + snap + "/clones", "DELETE " + snap + "/clones/s_1"}
+		want := append([]string{"DELETE " + snap, "GET " + snap + "/clones"}, c.want...)
 		if got := lines(reqs); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: the requests %q, want %q", c.what, got, want)
 		}
