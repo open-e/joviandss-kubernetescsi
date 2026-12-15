@@ -450,7 +450,7 @@ func (d *CSINFSDriver) ListAllSnapshots(ctx context.Context, pool string, maxret
 		func(s jrest.ResourceNASSnapshotShort) string { return s.Name },
 		sameNASSnapshot,
 		func(s jrest.ResourceNASSnapshotShort) bool {
-			return d.ownSnapshot(s) && ownSnapshotNames(l, s.Parent.Name, s.Name)
+			return d.ownSnapshot(s) && listedSnapshot(l, s.Parent.Name, s.Name)
 		},
 		func(s jrest.ResourceNASSnapshotShort) string { return snapshotsListKey(s.Parent.Name, s.Name) },
 		token, maxret)
@@ -477,7 +477,7 @@ func (d *CSINFSDriver) ListVolumeSnapshots(ctx context.Context, pool string, vid
 		func(s jrest.ResourceNASSnapshotShort) string { return s.Name },
 		sameNASSnapshot,
 		func(s jrest.ResourceNASSnapshotShort) bool {
-			return d.ownSnapshot(s) && ownSnapshotName(l, vid, s.Name)
+			return d.ownSnapshot(s) && listedSnapshot(l, vid.VDS(), s.Name)
 		},
 		func(s jrest.ResourceNASSnapshotShort) string { return keyPart(s.Name) },
 		token, maxret)

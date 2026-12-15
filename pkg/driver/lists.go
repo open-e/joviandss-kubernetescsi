@@ -1,8 +1,11 @@
 package driver
 
 import (
+	"fmt"
+
 	"github.com/sirupsen/logrus"
 
+	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 	jrest "github.com/open-e/joviandss-kubernetescsi/pkg/rest"
 )
 
@@ -43,22 +46,24 @@ func ownVolumeName(l *logrus.Entry, name string) bool {
 	return true
 }
 
-// ownSnapshotName does the same for a snapshot of the volume ld.
-func ownSnapshotName(l *logrus.Entry, ld LunDesc, name string) bool {
-	if _, err := NewSnapshotDescFromSDS(ld, name); err != nil {
-		l.Warnf("Snapshot name has incompatible format %s", name)
-		return false
+// listedSnapshot reports whether a list of snapshots gives the snapshot
+// name of the volume volume an entry, whoever named them: each name is an
+// ID of the entry, so each must be one that CSI takes and that the other
+// calls read (jcom.SnapshotListed). It logs the volume, the snapshot and the
+// reason of an entry it leaves out.
+func listedSnapshot(l *logrus.Entry, volume, name string) bool {
+	if jcom.SnapshotListed(volume, name) {
+		return true
 	}
-	return true
-}
-
-// ownSnapshotNames does the same for an entry of a list of all snapshots:
-// the name of its parent, then its own.
-func ownSnapshotNames(l *logrus.Entry, parent, name string) bool {
-	vd, err := NewVolumeDescFromVDS(parent)
-	if err != nil {
-		l.Warnf("Volume name has incompatible format %s", parent)
-		return false
+	var reason string
+	switch {
+	case !jcom.ReadSourceVolumeID(volume):
+		reason = fmt.Sprintf("the volume's name, of %d bytes, is no source volume ID: an ID has at most %d bytes, and a volume's name holds only ASCII letters and digits, _ and -", len(volume), jcom.MaxID)
+	case jcom.ReadSnapshotID(name) != jcom.IDOK:
+		reason = fmt.Sprintf("the snapshot's name, of %d bytes, is no snapshot ID: an ID has at most %d bytes, and a snapshot's name holds only ASCII letters and digits, _, -, ., : and a space", len(name), jcom.MaxID)
+	default:
+		reason = "the snapshot's name ends in a space, and JovianDSS reads no such snapshot by its name"
 	}
-	return ownSnapshotName(l, vd, name)
+	l.Warnf("Snapshot %q of volume %q is not listed: %s", name, volume, reason)
+	return false
 }

@@ -337,7 +337,7 @@ func (d *CSIISCSiDriver) ListAllSnapshots(ctx context.Context, pool string, maxr
 		func(s jrest.ResourceSnapshotShort) string { return s.Name },
 		sameSnapshot,
 		func(s jrest.ResourceSnapshotShort) bool {
-			return d.ownSnapshot(s) && ownSnapshotNames(l, s.Parent.Name, s.Name)
+			return d.ownSnapshot(s) && listedSnapshot(l, s.Parent.Name, s.Name)
 		},
 		func(s jrest.ResourceSnapshotShort) string { return snapshotsListKey(s.Parent.Name, s.Name) },
 		token, maxret)
@@ -363,7 +363,9 @@ func (d *CSIISCSiDriver) ListVolumeSnapshots(ctx context.Context, pool string, v
 		},
 		func(s jrest.ResourceSnapshotShort) string { return s.Name },
 		sameSnapshot,
-		func(s jrest.ResourceSnapshotShort) bool { return d.ownSnapshot(s) && ownSnapshotName(l, vid, s.Name) },
+		func(s jrest.ResourceSnapshotShort) bool {
+			return d.ownSnapshot(s) && listedSnapshot(l, vid.VDS(), s.Name)
+		},
 		func(s jrest.ResourceSnapshotShort) string { return keyPart(s.Name) },
 		token, maxret)
 	if err != nil {

@@ -70,6 +70,20 @@ func NewVolumeDescFromVDS(vds string) (*VolumeDesc, error) {
 	return &VolumeDesc{name: name, vds: vds}, nil
 }
 
+// NewVolumeDescOfName gives the descriptor of a volume named name on the
+// appliance, as it is, whoever named it: VDS and CSIID return name. It is
+// the volume of a snapshot in a list or a search of the pool, and the
+// source volume of ListSnapshots, which may be any volume of the pool.
+// Name returns the CSI name when the plugin reads it from name, and name
+// otherwise.
+func NewVolumeDescOfName(name string) *VolumeDesc {
+	vd := VolumeDesc{vds: name}
+	if csiName, known, err := jcom.CSINameOf("v", name); err == nil && known {
+		vd.name = csiName
+	}
+	return &vd
+}
+
 // NewVolumeDescFromCSIID reads the ID of a volume that came in through a
 // CSI request. The plugin does not control such an ID: it comes back from
 // Kubernetes in every later request, and anyone allowed to create a static

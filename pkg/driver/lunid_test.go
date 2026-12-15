@@ -55,26 +55,29 @@ func TestVolumeIDFromACSIRequest(t *testing.T) {
 	}
 }
 
-// The ID of a snapshot that comes in through a CSI request names a snapshot
-// and its volume; one that does not is refused with InvalidArgument.
+// The ID of a snapshot that comes in through a CSI request is its name on
+// the appliance, and names no volume: the descriptor has none. An ID that
+// is no name the plugin reads is refused with InvalidArgument.
 func TestSnapshotIDFromACSIRequest(t *testing.T) {
 	vd, err := NewVolumeDescFromVDS("v_vol")
 	if err != nil {
 		t.Fatal(err)
 	}
 	made := NewSnapshotDescFromName(vd, "snap-1")
+	if made.CSIID() != "s_snap-1" || made.SDS() != "s_snap-1" {
+		t.Fatalf("the ID of the snapshot snap-1 is %q, its name %q; want s_snap-1 for both", made.CSIID(), made.SDS())
+	}
 	sd, err := NewSnapshotDescFromCSIID(made.CSIID())
-	if err != nil || sd.SDS() != "s_snap-1" || sd.GetVD().VDS() != "v_vol" {
-		t.Fatalf("the ID %q of a snapshot the plugin made: %v", made.CSIID(), err)
+	if err != nil || sd.SDS() != "s_snap-1" || sd.CSIID() != "s_snap-1" || sd.Name() != "snap-1" || sd.GetVD() != nil {
+		t.Fatalf("the ID %q of a snapshot the plugin made: %+v, error %v", made.CSIID(), sd, err)
 	}
 	for what, id := range map[string]string{
-		"an empty ID":                      "",
-		"a dot":                            ".",
-		"two dots":                         "..",
-		"no volume part":                   "s_snap-1",
-		"a volume part that is not base64": "s_snap-1_!!!",
-		"a volume part that is no volume":  "s_snap-1_YmFja3Vw", // "backup"
-		"text":                             "next page please",
+		"an empty ID":                        "",
+		"a dot":                              ".",
+		"two dots":                           "..",
+		"a character the form does not take": "s_snap-1_!!!",
+		"an earlier release":                 "sp_snap-1",
+		"text":                               "next page please",
 	} {
 		sd, err := NewSnapshotDescFromCSIID(id)
 		if err == nil || sd != nil || status.Code(err) != codes.InvalidArgument {

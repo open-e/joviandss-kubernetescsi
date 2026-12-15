@@ -51,21 +51,13 @@ func completeListResponseFromSnapshotShort(ctx context.Context, lsr *csi.ListSna
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			vd, err := jdrvr.NewVolumeDescFromVDS(s.Parent.Name)
-			if err != nil {
-				l.Warnf("Volume name has incompatible format %s", s.Parent.Name)
-				continue
-			}
-			sd, err := jdrvr.NewSnapshotDescFromSDS(vd, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(s.Parent.Name, s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: vd.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},
@@ -81,21 +73,13 @@ func completeListResponseFromSnapshotShort(ctx context.Context, lsr *csi.ListSna
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			vd, err := jdrvr.NewVolumeDescFromVDS(s.Parent.Name)
-			if err != nil {
-				l.Warnf("Volume name has incompatible format %s", s.Parent.Name)
-				continue
-			}
-			sd, err := jdrvr.NewSnapshotDescFromSDS(vd, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(s.Parent.Name, s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: vd.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},
@@ -123,16 +107,13 @@ func completeListResponseFromVolumeSnapshots(ctx context.Context, lsr *csi.ListS
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			sd, err := jdrvr.NewSnapshotDescFromSDS(ld, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(ld.VDS(), s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: ld.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},
@@ -147,16 +128,13 @@ func completeListResponseFromVolumeSnapshots(ctx context.Context, lsr *csi.ListS
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			sd, err := jdrvr.NewSnapshotDescFromSDS(ld, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(ld.VDS(), s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: ld.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},

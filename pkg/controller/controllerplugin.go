@@ -741,9 +741,12 @@ func (cp *ControllerPlugin) ListSnapshots(ctx context.Context, req *csi.ListSnap
 
 	if len(sourceVolumeId) > 0 && len(snapshotId) == 0 {
 		l.Debugf("for volume %s", sourceVolumeId)
-		if vd, err := jdrvr.NewVolumeDescFromCSIID(sourceVolumeId); err != nil {
-			return nil, err
+		// the source volume ID is the exact name of any volume of the pool,
+		// whoever named it
+		if !jcom.ReadSourceVolumeID(sourceVolumeId) {
+			return nil, status.Errorf(codes.InvalidArgument, "Source volume ID %q is no name of a volume", sourceVolumeId)
 		} else {
+			vd := jdrvr.NewVolumeDescOfName(sourceVolumeId)
 			// the token of the list of this volume's snapshots, and of no other
 			token, rErr = jdrvr.NewCSIListingTokenFromTokenString(startingToken, jdrvr.VolumeSnapshotsList(vd.VDS()))
 			if rErr != nil {
