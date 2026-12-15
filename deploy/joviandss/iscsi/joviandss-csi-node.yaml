@@ -114,8 +114,11 @@ spec:
               mountPath: /csi
             #- name: config
             #  mountPath: /config
+            # the kubelet's directory, with the staging paths and the pods'
+            # directories: a mount made here reaches the host and outlives
+            # a restart of this container
             - name: mount-dir
-              mountPath: /var/lib/kubelet/pods
+              mountPath: /var/lib/kubelet
               mountPropagation: Bidirectional
             - mountPath: /var/lib/iscsi
               #  readOnly: true
@@ -147,7 +150,7 @@ spec:
             type: DirectoryOrCreate
         - name: mount-dir
           hostPath:
-            path: /var/lib/kubelet/pods
+            path: /var/lib/kubelet
             type: Directory
         - name: config
           secret:
