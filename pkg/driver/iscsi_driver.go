@@ -234,7 +234,9 @@ func (d *CSIISCSiDriver) cleanIntermediateSnapshots(ctx context.Context, pool st
 // the cleanup of intermediate snapshots runs for both, and the delete is
 // sent again when the cleanup leaves no snapshot. A volume that still has
 // snapshots is not deleted: the error names them, and its code is the one
-// the controller answers FailedPrecondition.
+// the controller answers FailedPrecondition. Once the volume is deleted,
+// removeSourceSnapshot deletes the snapshot it was made from when that
+// snapshot's name is in a form of a volume's name.
 func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeDesc) (err jrest.RestError) {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(logrus.Fields{
@@ -242,6 +244,18 @@ func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeD
 		"proto":   "iSCSI",
 		"section": "driver",
 	})
+
+	// The origin of a clone names the intermediate snapshot it was made
+	// from, which goes with it (questions 97 and 121). The origin is read
+	// before the delete, since nothing holds it after.
+	v, gerr := d.re.GetVolume(ctx, pool, vd.VDS())
+	switch jrest.ErrCode(gerr) {
+	case jrest.RestErrorOk:
+	case jrest.RestErrorResourceDNE:
+		return nil
+	default:
+		return gerr
+	}
 
 	// force_umount false: a delete never detaches a zvol from its target;
 	// only DettachVolumeFromTarget does that.
@@ -255,7 +269,7 @@ func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeD
 	case jrest.RestErrorResourceDNE:
 		return nil
 	case jrest.RestErrorOk:
-		return nil
+		return d.removeSourceSnapshot(ctx, pool, vd, v)
 	default:
 		l.Debugf("Unable to delete lun %s, error had happaned %+v", vd.Name(), err.Error())
 		return err
@@ -285,11 +299,45 @@ func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeD
 	err = d.re.DeleteVolume(ctx, pool, vd.VDS(), deldata)
 	switch jrest.ErrCode(err) {
 	case jrest.RestErrorOk, jrest.RestErrorResourceDNE:
-		return nil
+		return d.removeSourceSnapshot(ctx, pool, vd, v)
 	case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusyVolumeHasSnapshots:
 		// still refused, with no snapshot to name: the appliance's own words
 		return jrest.GetError(jrest.RestErrorResourceBusy,
 			fmt.Sprintf("Volume %s is dependent upon by: %s", vd.Name(), err.Error()))
+	default:
+		return err
+	}
+}
+
+// removeSourceSnapshot deletes the snapshot that the deleted volume vd was
+// made from when its name is in a form of a volume's name, as a clone's
+// intermediate snapshot is (questions 97 and 121), whoever made it. A
+// snapshot in a snapshot's form, as a CSI snapshot is, stays. The delete
+// sends no recursively_dependents, the one flag that deletes the clones of
+// a snapshot, so it never takes another volume: when other volumes were
+// made from the snapshot, JovianDSS refuses it, the snapshot stays, and the
+// call answers FailedPrecondition. The volume is gone either way, so the
+// retry of the call answers OK. The cleanup of the source's DeleteVolume
+// removes the snapshot once it has no clone only when the plugin reads its
+// name (question 82); another stays until a DeleteSnapshot deletes it.
+func (d *CSIISCSiDriver) removeSourceSnapshot(ctx context.Context, pool string, vd *VolumeDesc, v *jrest.ResourceVolume) jrest.RestError {
+	if v == nil {
+		return nil
+	}
+	ovol, osnap := v.OriginVolume(), v.OriginSnapshot()
+	if ovol == "" || !IsIntermediateSnapshotName(osnap) {
+		return nil
+	}
+	forceUmount := false
+	deldata := jrest.DeleteSnapshotDescriptor{ForceUmount: &forceUmount}
+	err := d.re.DeleteSnapshot(ctx, pool, ovol, osnap, deldata)
+	switch jrest.ErrCode(err) {
+	case jrest.RestErrorOk, jrest.RestErrorResourceDNE:
+		return nil
+	case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusySnapshotHasClones:
+		// ResourceBusy: DeleteVolume answers it FailedPrecondition
+		return jrest.GetError(jrest.RestErrorResourceBusy,
+			fmt.Sprintf("Volume %s is deleted, and the snapshot %s@%s it was made from stays: other volumes were made from it: %s", vd.Name(), ovol, osnap, err.Error()))
 	default:
 		return err
 	}

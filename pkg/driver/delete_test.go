@@ -33,6 +33,9 @@ var (
 	somethingNew = func(fakeRequest) (int, interface{}) {
 		return 500, appError("builtins.RuntimeError", -1, "something no recording shows")
 	}
+	// volumeARead answers the read of v_a, a volume made from no snapshot,
+	// which the iSCSI driver sends before the delete for its origin.
+	volumeARead = func(fakeRequest) (int, interface{}) { return 200, data(volumeObject("v_a")) }
 )
 
 func volumeA(t *testing.T) *VolumeDesc {
@@ -74,15 +77,16 @@ const (
 func TestISCSIDeleteVolume(t *testing.T) {
 	app := newFakeAppliance(t)
 	d := app.iscsi()
+	app.on("GET", volA, volumeARead)
 	app.on("DELETE", volA, noContent)
 	if err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err != nil {
 		t.Fatal(err.Error())
 	}
 	reqs := app.sent()
-	if got := lines(reqs); !reflect.DeepEqual(got, []string{"DELETE " + volA}) {
-		t.Errorf("the requests: %q", got)
+	if got := lines(reqs); !reflect.DeepEqual(got, []string{"GET " + volA, "DELETE " + volA}) {
+		t.Fatalf("the requests: %q", got)
 	}
-	if v, sent := reqs[0].Body["force_umount"]; !sent || v != false {
+	if v, sent := reqs[1].Body["force_umount"]; !sent || v != false {
 		t.Errorf("the delete carried force_umount %v, sent: %v; want false", v, sent)
 	}
 
@@ -103,6 +107,7 @@ func TestISCSIDeleteVolumeAfterTheCleanup(t *testing.T) {
 		app := newFakeAppliance(t)
 		d := app.iscsi()
 		deletes := 0
+		app.on("GET", volA, volumeARead)
 		app.on("DELETE", volA, func(r fakeRequest) (int, interface{}) {
 			deletes++
 			if deletes == 1 {
@@ -121,6 +126,7 @@ func TestISCSIDeleteVolumeAfterTheCleanup(t *testing.T) {
 		}
 		reqs := app.sent()
 		want := []string{
+			"GET " + volA,
 			"DELETE " + volA,
 			"GET " + volASnaps + firstPage,
 			"GET " + volASnaps + "/v_clone/clones",
@@ -141,6 +147,7 @@ func TestISCSIDeleteVolumeAfterTheCleanup(t *testing.T) {
 func TestISCSIDeleteVolumeWithSnapshots(t *testing.T) {
 	app := newFakeAppliance(t)
 	d := app.iscsi()
+	app.on("GET", volA, volumeARead)
 	app.on("DELETE", volA, hasChildren)
 	app.on("GET", volASnaps, pages(func() []object {
 		return []object{
@@ -162,7 +169,7 @@ func TestISCSIDeleteVolumeWithSnapshots(t *testing.T) {
 			t.Errorf("the error %q does not name %s", err.Error(), name)
 		}
 	}
-	want := []string{"DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/v_clone/clones"}
+	want := []string{"GET " + volA, "DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/v_clone/clones"}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the requests %q, want %q: no snapshot deleted, the volume's delete not sent again", got, want)
 	}
@@ -173,6 +180,7 @@ func TestISCSIDeleteVolumeWithSnapshots(t *testing.T) {
 func TestISCSICleanupDeletesNothingWithoutTheClones(t *testing.T) {
 	app := newFakeAppliance(t)
 	d := app.iscsi()
+	app.on("GET", volA, volumeARead)
 	app.on("DELETE", volA, hasChildren)
 	app.on("GET", volASnaps, pages(func() []object {
 		return []object{snapshotObject("v_a", "v_clone", jrest.SnapshotParentVolume)}
@@ -182,7 +190,7 @@ func TestISCSICleanupDeletesNothingWithoutTheClones(t *testing.T) {
 	if err := d.DeleteVolume(app.ctx, "Pool-0", volumeA(t)); err == nil {
 		t.Fatal("the delete succeeded")
 	}
-	want := []string{"DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/v_clone/clones"}
+	want := []string{"GET " + volA, "DELETE " + volA, "GET " + volASnaps + firstPage, "GET " + volASnaps + "/v_clone/clones"}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the requests %q, want %q", got, want)
 	}
@@ -415,6 +423,7 @@ func TestCleanupLeavesSnapshotsThePluginDidNotMake(t *testing.T) {
 	byHand := []string{"v2-before-upgrade", "vault"}
 
 	app := newFakeAppliance(t)
+	app.on("GET", volA, volumeARead)
 	app.on("DELETE", volA, hasChildren)
 	app.on("GET", volASnaps, pages(func() []object {
 		return []object{
@@ -431,7 +440,7 @@ func TestCleanupLeavesSnapshotsThePluginDidNotMake(t *testing.T) {
 			t.Errorf("iSCSI: the error %q does not name %s", err.Error(), name)
 		}
 	}
-	want := []string{"DELETE " + volA, "GET " + volASnaps + firstPage}
+	want := []string{"GET " + volA, "DELETE " + volA, "GET " + volASnaps + firstPage}
 	if got := app.seen(); !reflect.DeepEqual(got, want) {
 		t.Errorf("iSCSI: the requests %q, want %q: no snapshot asked for its clones, none deleted", got, want)
 	}
@@ -492,6 +501,7 @@ func TestCleanupWhenASnapshotGoesAwayMeanwhile(t *testing.T) {
 
 		// iSCSI: the volume is still there, with its CSI snapshot
 		app = newFakeAppliance(t)
+		app.on("GET", volA, volumeARead)
 		app.on("DELETE", volA, hasChildren)
 		app.on("GET", volASnaps, pages(both(jrest.SnapshotParentVolume)))
 		app.on("GET", volASnaps+"/v_clone/clones", replies[0])

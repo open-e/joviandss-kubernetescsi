@@ -31,7 +31,10 @@ import (
 
 const resourceNamePattern = `/([\w\-\/]+)`
 
-const originNamePattern = `(?P<pool>[\w\-\.]+)/(?P<volume>[\w\-\.]+)@(?P<snapshot>[\w\-\.]+)`
+// originNamePattern reads an origin, pool/volume@snapshot, whole: a
+// snapshot's name may hold ":" and " ", and a name read short is another
+// snapshot (question 121).
+const originNamePattern = `^(?P<pool>[^/@]+)/(?P<volume>[^/@]+)@(?P<snapshot>[^/@]+)$`
 
 var (
 	resourceNameRegexp = regexp.MustCompile(resourceNamePattern)
