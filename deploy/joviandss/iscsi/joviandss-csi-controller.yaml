@@ -148,6 +148,9 @@ spec:
           args:
             - --csi-address=/var/lib/csi/sockets/pluginproxy/csi.sock
             - --volume-name-prefix=pvc-ns
+            # longer than idletimeout, 120 s: a request that hangs fails in
+            # the plugin before the provisioner gives up on its call
+            - --timeout=150s
           volumeMounts:
             - name: socket-dir
               mountPath: /var/lib/csi/sockets/pluginproxy
@@ -172,6 +175,8 @@ spec:
           args:
             - --v=3
             - --csi-address=/var/lib/csi/sockets/pluginproxy/csi.sock
+            # the default, 15 s, is shorter than a publish, about 25 s at the median
+            - --timeout=60s
           volumeMounts:
             - name: socket-dir
               mountPath: /var/lib/csi/sockets/pluginproxy
