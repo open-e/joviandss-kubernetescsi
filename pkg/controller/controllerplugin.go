@@ -40,6 +40,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	// "google.golang.org/protobuf/ptypes/timestamp"
 	"google.golang.org/protobuf/types/known/wrapperspb"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 	// "joviandss-kubernetescsi/pkg/driver"
@@ -226,6 +227,11 @@ type ControllerPlugin struct {
 	iscsiEndpointCfg jcom.ISCSIEndpointCfg
 	nfsEndpointCfg   jcom.NFSEndpointCfg
 
+	// nodes looks up the node of a publish among the cluster's Node
+	// objects. nil: the process runs outside a cluster, and no node is
+	// checked.
+	nodes nodeLookup
+
 	// TODO: add iscsi endpoint
 	// iscsiEndpoint    []*rest.StorageInterface
 }
@@ -332,6 +338,15 @@ func SetupControllerPlugin(cp *ControllerPlugin, cfg *jcom.JovianDSSCfg) (err er
 			cfg.Pool, len(cfg.Pool), maxPoolName)
 	}
 	cp.pool = cfg.Pool
+
+	if cp.nodes, err = newKubeNodes(); err != nil {
+		return fmt.Errorf("unable to build the Kubernetes client that checks the node of a publish: %w", err)
+	}
+	if cp.nodes == nil {
+		cp.le.Warn("not running in a Kubernetes cluster: ControllerPublishVolume will not check that nodes exist")
+	} else {
+		cp.le.Info("ControllerPublishVolume checks that the node of each publish exists")
+	}
 
 	return nil
 }
@@ -1284,6 +1299,19 @@ func (cp *ControllerPlugin) ControllerPublishVolume(ctx context.Context, req *cs
 	}
 
 	//////////////////////////////////////////////////////////////////////////////
+
+	if cp.nodes != nil {
+		exists, err := cp.nodes.nodeExists(ctx, req.GetNodeId())
+		switch {
+		case apierrors.IsForbidden(err):
+			return nil, status.Errorf(codes.Unavailable,
+				"node %q not checked: the controller's service account needs get on nodes: %s", req.GetNodeId(), err)
+		case err != nil:
+			return nil, status.Errorf(codes.Unavailable, "node %q not checked: %s", req.GetNodeId(), err)
+		case !exists:
+			return nil, status.Errorf(codes.NotFound, "node %q not found", req.GetNodeId())
+		}
+	}
 
 	context, rErr := cp.d.PublishVolume(ctx, cp.pool, vd, cp.iqnPrefix, roMode)
 
