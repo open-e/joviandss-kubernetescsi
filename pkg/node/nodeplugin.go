@@ -145,7 +145,10 @@ func (np *NodePlugin) NodeStageVolume(
 	l.Debugf("Node Stage Volume %s", req.VolumeId)
 	l.Debugf("PublishContext %+v", req.GetPublishContext())
 	l.Debugf("StagingTargetPath %s", req.GetStagingTargetPath())
-	l.Debugf("VolumeCapability %+v", req.GetVolumeCapability())
+	// The capability is logged by its access mode and type alone: its mount
+	// flags come from a StorageClass and can hold a password.
+	l.Debugf("VolumeCapability: access mode %s, block %t",
+		req.GetVolumeCapability().GetAccessMode().GetMode(), req.GetVolumeCapability().GetBlock() != nil)
 
 	// Check the request before any command runs or any directory is made.
 	if len(req.GetVolumeId()) == 0 {

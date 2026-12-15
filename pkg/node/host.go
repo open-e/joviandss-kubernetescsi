@@ -342,6 +342,9 @@ func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapabilit
 	if fsType == "" {
 		fsType = "ext4"
 	}
+	// The mount flags go to the library as sensitive options: it writes
+	// <masked> for each of them in its error and its log, and so does the
+	// call's mounter.
 	if err = m.FormatAndMountSensitive(device, location, fsType, nil, mOpt); err != nil {
 		if disk.refusal != nil {
 			return disk.refusal

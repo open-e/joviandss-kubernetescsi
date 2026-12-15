@@ -99,7 +99,7 @@ spec:
             - --nodeid=$(KUBE_NODE_NAME)
             - --node
             - --identity
-            - --loglevel=DEBUG
+            - --loglevel=INFO
               #- --config=/config/node-cfg.yaml
 
           env:
