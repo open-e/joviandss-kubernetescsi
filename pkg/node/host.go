@@ -298,7 +298,39 @@ func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapabilit
 		return status.Errorf(codes.FailedPrecondition, "Unsupported filesystem %q", fs)
 	}
 	fsType := volumeCapability.GetMount().GetFsType()
-	mOpt := volumeCapability.GetMount().GetMountFlags()
+	readOnly := stageReadOnly(&volumeCapability)
+	mOpt := stageMountOptions(&volumeCapability, readOnly)
+
+	// With ro among the options the library neither formats nor repairs the
+	// device, and answers UnformattedReadOnly when it holds no file system.
+	// So a read-only stage formats a blank disk itself, once, with the
+	// library's arguments for ext4, and then mounts it read-only (questions
+	// 131 and 153). The stage has read the disk and checked its file system
+	// before this call. A disk that holds a file system is mounted read-only
+	// as it is, with the type it holds (question 168).
+	if readOnly {
+		format, err := m.GetDiskFormat(device)
+		if err != nil {
+			// the stage's executor answers a probe that disagrees
+			// with the stage's own with a status of its own
+			if _, ok := status.FromError(err); ok {
+				return err
+			}
+			return status.Errorf(codes.Internal, "Unable to read the file system of %s: %s", device, err.Error())
+		}
+		if format == "" {
+			l.Debugf("Formatting blank device %s as ext4 before its read-only mount", device)
+			// The stage's executor runs mkfs.ext4 and no other mkfs
+			// (questions 168 and 172).
+			if out, err := m.Exec.Command("mkfs.ext4", "-F", "-m0", device).CombinedOutput(); err != nil {
+				if _, ok := status.FromError(err); ok {
+					return err
+				}
+				return status.Errorf(codes.Internal, "Unable to format %s as ext4: %s: %s",
+					device, err.Error(), strings.TrimSpace(string(out)))
+			}
+		}
+	}
 
 	// The capability's type, ext4 or none, is the type of a first format.
 	// A disk that holds a file system is mounted with its own type, and
@@ -321,6 +353,28 @@ func FormatMountVolume(ctx context.Context, volumeCapability csi.VolumeCapabilit
 	l.Debugf("Mounting %s to %s done", device, location)
 
 	return nil
+}
+
+// stageMountOptions gives the mount flags of a stage in their order, without
+// their options ro and rw, and with a standalone ro last when the mount is
+// read-only: the library sees ro only as an option of its own.
+func stageMountOptions(vc *csi.VolumeCapability, readOnly bool) []string {
+	var opts []string
+	for _, flag := range vc.GetMount().GetMountFlags() {
+		var kept []string
+		for _, o := range strings.Split(flag, ",") {
+			if t := strings.TrimSpace(o); t != "" && t != "ro" && t != "rw" {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) > 0 {
+			opts = append(opts, strings.Join(kept, ","))
+		}
+	}
+	if readOnly {
+		opts = append(opts, "ro")
+	}
+	return opts
 }
 
 func MountNFSVolume(ctx context.Context, volumeCapability csi.VolumeCapability, addr string, nfsPath string, destination string) error {
