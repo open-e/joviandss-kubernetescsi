@@ -34,7 +34,6 @@ import (
 )
 
 var supportedNodeServiceCapabilities = []csi.NodeServiceCapability_RPC_Type{
-	csi.NodeServiceCapability_RPC_UNKNOWN,
 	csi.NodeServiceCapability_RPC_STAGE_UNSTAGE_VOLUME,
 }
 
@@ -70,12 +69,11 @@ func GetNodePlugin(l *log.Entry) (*NodePlugin, error) {
 	return &np, nil
 }
 
-// NodeExpandVolume responsible for update of file system on volume
+// NodeExpandVolume is not offered: NodeGetCapabilities does not list
+// EXPAND_VOLUME, and no CO is told that a file system grew. A stage grows an
+// ext4 file system to its disk (question 81).
 func (np *NodePlugin) NodeExpandVolume(ctx context.Context, in *csi.NodeExpandVolumeRequest) (*csi.NodeExpandVolumeResponse, error) {
-	np.l.Trace("Expanding Volume")
-	out := new(csi.NodeExpandVolumeResponse)
-	// TODO: implement volume expansion
-	return out, nil
+	return nil, status.Error(codes.Unimplemented, "NodeExpandVolume is not supported")
 }
 
 // NodeGetInfo returns node info
@@ -348,9 +346,10 @@ func (ns *NodePlugin) NodeGetCapabilities(
 	}, nil
 }
 
-// NodeGetVolumeStats volume total and available space
+// NodeGetVolumeStats is not offered: NodeGetCapabilities does not list
+// GET_VOLUME_STATS (question 130).
 func (np *NodePlugin) NodeGetVolumeStats(ctx context.Context, in *csi.NodeGetVolumeStatsRequest) (*csi.NodeGetVolumeStatsResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "")
+	return nil, status.Error(codes.Unimplemented, "NodeGetVolumeStats is not supported: the plugin does not offer GET_VOLUME_STATS")
 }
 
 // missingCapabilityField names the required field that a capability lacks:
