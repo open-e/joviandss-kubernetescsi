@@ -159,3 +159,47 @@ func TestSetupFaultsNameTheirSetting(t *testing.T) {
 		}
 	}
 }
+
+// A controller whose configuration has no idletimeout starts, in both
+// builds, and serves its requests: the REST client takes 120 s, where
+// an empty key failed the setup of the iSCSI build and every request of
+// the NFS build (question 11; Testing step 19).
+func TestSetupWithoutIdleTimeoutServes(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	saved := jcom.PluginProtocol
+	t.Cleanup(func() { jcom.PluginProtocol = saved })
+	for _, build := range []jcom.StorageAccessProtocolType{jcom.ISCSI, jcom.NFS} {
+		app := newFakeJovian(t)
+		if build == jcom.ISCSI {
+			app.zvols("v_new")
+		} else {
+			pool := app.nasVolumes("v_new")
+			app.on("POST", "/nas-volumes", func(r applianceRequest) (int, interface{}) {
+				pool.put(r.Body["name"].(string), "1073741824", "")
+				return 201, nil
+			})
+		}
+		jcom.PluginProtocol = build
+		cfg := jcom.JovianDSSCfg{LLevel: "Error", LDest: filepath.Join(t.TempDir(), "log"), Pool: "Pool-0",
+			RestEndpointCfg: app.cfg, ISCSIEndpointCfg: &jcom.ISCSIEndpointCfg{}, NFSEndpointCfg: &jcom.NFSEndpointCfg{}}
+		cfg.RestEndpointCfg.IdleTimeOut = ""
+		var cp ControllerPlugin
+		if err := SetupControllerPlugin(&cp, &cfg); err != nil {
+			t.Errorf("%s without idletimeout: the setup fails: %v", build, err)
+			continue
+		}
+		rsp, err := cp.CreateVolume(bg, &csi.CreateVolumeRequest{Name: "new", CapacityRange: capRange(gib, gib), VolumeCapabilities: caps()})
+		if err != nil || rsp.Volume.VolumeId != "v_new" {
+			t.Errorf("%s without idletimeout: CreateVolume: %v, error %v", build, rsp, err)
+		}
+		posts := 0
+		for _, r := range app.requestsSent() {
+			if r.Method == "POST" {
+				posts++
+			}
+		}
+		if posts == 0 {
+			t.Errorf("%s without idletimeout: no create reached JovianDSS", build)
+		}
+	}
+}
