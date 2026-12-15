@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,4 +236,129 @@ func (app *fakeJovian) warnings() []string {
 	out := app.warned
 	app.warned = nil
 	return out
+}
+
+// onPath sets the answer to a method and a path outside the pool, such as
+// /api/v4/shares.
+func (app *fakeJovian) onPath(method, path string, route func(r applianceRequest) (int, interface{})) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.routes[method+" "+path] = route
+}
+
+// requestsSent returns the requests so far, with their bodies, and forgets
+// them.
+func (app *fakeJovian) requestsSent() []applianceRequest {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	out := app.requests
+	app.requests = nil
+	return out
+}
+
+// recorded answers with a reply of JovianDSS that jdss-rest-api-spec
+// recorded, as pkg/rest/testdata keeps it: errors/<call>/<file>, whose
+// status is the start of the file's name, or replies/<call>/<file>, a
+// success.
+func recorded(t *testing.T, kind, call, file string) func(applianceRequest) (int, interface{}) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("..", "rest", "testdata", kind, call, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := 200
+	if kind == "errors" {
+		if status, err = strconv.Atoi(file[:3]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func(applianceRequest) (int, interface{}) { return status, json.RawMessage(body) }
+}
+
+// controllerOfBlockSize gives an iSCSI controller whose setting blocksize
+// is bs, in the controller and in its driver, as the setup gives them.
+func (app *fakeJovian) controllerOfBlockSize(bs int64) *ControllerPlugin {
+	app.t.Helper()
+	cp := app.controller(jcom.ISCSI)
+	d, err := jdrvr.NewJovianDSSCSIISCSiDriver(&app.cfg, bs, cp.le)
+	if err != nil {
+		app.t.Fatal(err)
+	}
+	cp.d, cp.blockSize = d, bs
+	return cp
+}
+
+// zvolPool holds the zvols of a test's pool, and answers their create,
+// read, grow and clone as JovianDSS does: a create makes a zvol of the size
+// asked for rounded down to whole blocks of its blocksize, 64 KiB without
+// one, and a clone has the size and the block size of its source.
+type zvolPool struct {
+	mu   sync.Mutex
+	vols map[string]object
+}
+
+// zvols makes the pool's zvols, and answers the requests of the zvols of
+// names.
+func (app *fakeJovian) zvols(names ...string) *zvolPool {
+	p := &zvolPool{vols: map[string]object{}}
+	app.on("POST", "/volumes", func(r applianceRequest) (int, interface{}) {
+		size, _ := strconv.ParseInt(r.Body["size"].(string), 10, 64)
+		bs := int64(65536)
+		if b, ok := r.Body["blocksize"].(float64); ok {
+			bs = int64(b)
+		}
+		p.put(r.Body["name"].(string), size/bs*bs, bs, "")
+		return 201, nil
+	})
+	for _, n := range names {
+		n := n
+		app.on("GET", "/volumes/"+n, func(applianceRequest) (int, interface{}) {
+			if v := p.get(n); v != nil {
+				return 200, data(v)
+			}
+			return 404, nil
+		})
+		app.on("PUT", "/volumes/"+n, func(r applianceRequest) (int, interface{}) {
+			size, _ := strconv.ParseInt(r.Body["size"].(string), 10, 64)
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.vols[n]["volsize"] = strconv.FormatInt(size, 10)
+			return 201, nil
+		})
+		app.on("POST", "/volumes/"+n+"/snapshots", created)
+		app.on("POST", "/volumes/"+n+"/clone", func(r applianceRequest) (int, interface{}) {
+			size, bs := p.size(n)
+			p.put(r.Body["name"].(string), size, bs, "Pool-0/"+n+"@"+r.Body["snapshot"].(string))
+			return 201, nil
+		})
+	}
+	return p
+}
+
+// put makes the zvol name of size bytes and blocks of bs bytes, a clone
+// of origin when origin is not "".
+func (p *zvolPool) put(name string, size, bs int64, origin string) {
+	v := volumeEntry(name, origin)
+	v["volsize"], v["volblocksize"] = strconv.FormatInt(size, 10), strconv.FormatInt(bs, 10)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.vols[name] = v
+}
+
+func (p *zvolPool) get(name string) object {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.vols[name]
+}
+
+// size gives the size and the block size of the zvol name, and 0 for one
+// that is not there.
+func (p *zvolPool) size(name string) (size, bs int64) {
+	v := p.get(name)
+	if v == nil {
+		return 0, 0
+	}
+	size, _ = strconv.ParseInt(v["volsize"].(string), 10, 64)
+	bs, _ = strconv.ParseInt(v["volblocksize"].(string), 10, 64)
+	return size, bs
 }

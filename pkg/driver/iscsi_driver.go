@@ -785,7 +785,7 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 		select {
 		case <-wctx.Done():
 			return nil, jrest.GetError(jrest.RestErrorRequestTimeout, fmt.Sprintf("Unable to ensure that target %s is up and running: %s", iqn, wctx.Err()))
-		case <-time.After(time.Second):
+		case <-time.After(targetWaitPause):
 		}
 	}
 }
@@ -816,8 +816,13 @@ func (d *CSIISCSiDriver) attachedAlready(ctx context.Context, pool string, iqn s
 
 // targetWaitWithoutDeadline is how long PublishVolume waits for its target
 // when its call carries no deadline: the --timeout that the manifests give
-// the attacher.
-const targetWaitWithoutDeadline = 60 * time.Second
+// the attacher. targetWaitPause is the time between two reads of the
+// target (question 67). Both are variables so that the unit tests can
+// shorten them.
+var (
+	targetWaitWithoutDeadline = 60 * time.Second
+	targetWaitPause           = time.Second
+)
 
 func (d *CSIISCSiDriver) UnpublishVolume(ctx context.Context, pool string, prefix string, ld LunDesc) (rErr jrest.RestError) {
 	l := jcom.LFC(ctx)
