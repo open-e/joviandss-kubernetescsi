@@ -36,10 +36,7 @@ import (
 	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 )
 
-// object is the part of a Kubernetes object that the tests read. yaml.v2
-// reads a key that a mapping gives twice by its last value: the
-// controller manifests give the plugin's container two securityContext
-// keys.
+// object is the part of a Kubernetes object that the tests read.
 type object struct {
 	Kind     string `yaml:"kind"`
 	Metadata struct {
@@ -449,5 +446,51 @@ func TestExamplesOfTheISCSIBuildAskForSingleNodeAccess(t *testing.T) {
 		if jcom.UnsupportedCapabilities(caps) == "" {
 			t.Errorf("the iSCSI build takes the claim of the NFS example, %q", o.Spec.AccessModes)
 		}
+	}
+}
+
+// No mapping of a YAML file under deploy/ gives a key twice. A lenient
+// parser keeps the last value of such a key and drops the others without
+// a word, and a strict one refuses the file. The controller manifests
+// gave the plugin's container two securityContext keys, so that one of
+// them was never applied.
+func TestYAMLGivesNoKeyTwice(t *testing.T) {
+	var files []string
+	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && (strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no YAML file under deploy/")
+	}
+	for _, path := range files {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := yaml.NewDecoder(f)
+		// Strict decoding into an empty interface refuses a key that a
+		// mapping gives twice, and reads every other key as it is.
+		dec.SetStrict(true)
+		for n := 1; ; n++ {
+			var doc interface{}
+			err := dec.Decode(&doc)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Errorf("%s, document %d: %v", path, n, err)
+				break
+			}
+		}
+		f.Close()
 	}
 }

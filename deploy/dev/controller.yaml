@@ -186,9 +186,6 @@ spec:
 
         - name: csi-controller
           image: opene/joviandss-csi-dev:latest
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
           args:
             - --csi-address=/csi/csi.sock
             - --soc-type=unix
