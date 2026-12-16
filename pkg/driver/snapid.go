@@ -1,11 +1,6 @@
 package driver
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
-	"fmt"
-	"strings"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -13,14 +8,10 @@ import (
 )
 
 type SnapshotDesc struct {
-	ld       LunDesc // volume that this snapshot is made from
-	name     string  // name given by user
-	sds      string  // how snapshot is named inside joviandss
-	id       string  // that is sds without idFormat
-	idFormat string
-	// This id get formed by combining vds and sds encoded in base64 and separated by underscore
-	csiID                  string // this id provided to kubernetes
-	isIntermidiateSnapshot bool   // flag that indicate that this snapshot is intermediate snapshot to another volume
+	ld   LunDesc // volume that this snapshot is made from
+	name string  // name given by user
+	sds  string  // how snapshot is named inside joviandss
+	// The ID given to Kubernetes is sds, the name on JovianDSS alone.
 }
 
 func IsSDS(vds string) bool {
@@ -33,67 +24,36 @@ func NewSnapshotDescFromName(lid LunDesc, name string) *SnapshotDesc {
 
 	sd.ld = lid
 	sd.name = name
-
-	if len(name) <= 240 {
-		if allowedSymbolsRegexp.MatchString(name) && len(name) < 240 {
-			sd.sds = "sp_" + name
-			sd.idFormat = "sp"
-		} else if bname := jcom.JBase32FromStr(name); len(bname) <= 240 {
-			sd.sds = "sb_" + bname
-			sd.idFormat = "sb"
-		} else {
-			preID := []byte(name)
-			rawID := sha256.Sum256(preID)
-			sd.sds = fmt.Sprintf("ss_%X", rawID)
-			sd.idFormat = "ss"
-		}
-	} else {
-		preID := []byte(name)
-		rawID := sha256.Sum256(preID)
-		sd.sds = fmt.Sprintf("ss_%X", rawID)
-		sd.idFormat = "ss"
-	}
-	// TODO: reconsider using base64
-	sd.csiID = fmt.Sprintf("%s_%s",
-		sd.sds,
-		base64.StdEncoding.EncodeToString([]byte(sd.ld.VDS())))
+	// the form depends on the CSI name alone: one CSI name gives one name
+	// on the appliance, on every volume
+	sd.sds = jcom.ApplianceName("s", name, jcom.MaxSnapshotName)
+	// the snapshot's ID is its name on JovianDSS: CSIID returns sd.sds
 	return &sd
 }
 
-// parseSDS take sds string as
+// NewSnapshotDescOfNames gives the descriptor of the snapshot name of the
+// volume volume, as JovianDSS names them, whoever named them: SDS and CSIID
+// return name, and the VDS and the CSIID of its volume return volume. A list
+// builds it from the names of an entry that jcom.SnapshotListed takes, and a
+// search of the pool from the names of the entry it found. Name returns the
+// CSI name when the plugin reads it from name, and name otherwise.
+func NewSnapshotDescOfNames(volume, name string) *SnapshotDesc {
+	sd := SnapshotDesc{ld: NewVolumeDescOfName(volume), sds: name}
+	if csiName, known, err := jcom.CSINameOf("s", name); err == nil && known {
+		sd.name = csiName
+	}
+	return &sd
+}
+
+// parseSDS reads the name of a snapshot on the appliance: s_, sh_ or sx_,
+// of at most jcom.MaxReadName characters. A hash form gives no CSI name.
 func (sd *SnapshotDesc) parseSDS(sds string) error {
-	parts := strings.Split(sds, "_")
-
-	if len(parts) < 2 {
-		return status.Error(codes.InvalidArgument, fmt.Sprintf("Snapshot descriptor have bad format %s", sds))
+	name, _, err := jcom.CSINameOf("s", sds)
+	if err != nil {
+		return status.Errorf(codes.InvalidArgument, "Snapshot name %q is not read: %s", sds, err.Error())
 	}
-
 	sd.sds = sds
-
-	switch parts[0] {
-	// Volume name in plain form
-	case "sp":
-		sd.idFormat = "sp"
-		sd.name = strings.Join(parts[1:], "")
-	case "sb":
-		if name, err := jcom.JBase32ToStr(strings.Join(parts[1:], "")); err != nil {
-			return err
-		} else {
-			sd.name = name
-		}
-		sd.idFormat = "sb"
-	// Volume name, by default in sha512 hash
-	case "s":
-		sd.name = ""
-		sd.idFormat = "s"
-	// Volume name in form of sha512 hash
-	case "ss":
-		sd.name = ""
-		sd.idFormat = "ss"
-	default:
-		return status.Error(codes.InvalidArgument, fmt.Sprintf("Unable to identify type of snapshot naming %s", sds))
-	}
-
+	sd.name = name
 	return nil
 }
 
@@ -106,43 +66,6 @@ func NewSnapshotDescFromSDS(ld LunDesc, sds string) (*SnapshotDesc, error) {
 		return nil, err
 	}
 
-	sd.csiID = fmt.Sprintf("%s_%s",
-		sd.sds,
-		base64.StdEncoding.EncodeToString([]byte(sd.ld.VDS())))
-
-	return &sd, nil
-}
-
-// NewSnapshotDescFromCSIID takes as argument csi snapshot id that is supplied to kubernetes and
-// initialize desctiptor with it
-func NewSnapshotDescFromCSIID(csiid string) (*SnapshotDesc, error) {
-	var sd SnapshotDesc
-
-	sd.csiID = csiid
-
-	csiidl := strings.Split(csiid, "_")
-	if len(csiidl) <= 2 {
-		return nil, status.Errorf(codes.InvalidArgument, "Snapshot ID %s have bad format", csiid)
-		// return nil, jrest.GetError(jrest.RestErrorArgumentIncorrect, fmt.Sprintf("Unable to process snapshot token %s", csiid))
-	}
-
-	if vds, err := base64.StdEncoding.DecodeString(csiidl[len(csiidl)-1:][0]); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "Unable to decode volume section of snapshot ID %s have bad format, %s", csiid, err.Error())
-	} else {
-		if sd.ld, err = NewVolumeDescFromVDS(string(vds)); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "Volume section of snapshot ID %s have bad format, %s", csiid, err.Error())
-		}
-	}
-
-	sd.sds = strings.Join(csiidl[:len(csiidl)-1], "_")
-
-	// The name of the snapshot goes into a REST path: an empty one would
-	// address the collection, and "." or ".." the parent.
-	if sd.sds == "" || sd.sds == "." || sd.sds == ".." {
-		return nil, status.Errorf(codes.InvalidArgument, "Snapshot ID %s names no snapshot", csiid)
-	}
-
-	sd.parseSDS(sd.sds)
 	return &sd, nil
 }
 
@@ -150,25 +73,22 @@ func (ps *SnapshotDesc) String() string {
 	return ps.CSIID()
 }
 
+// Name returns the CSI name of the snapshot, or its name on the appliance
+// where the CSI name is not known, as for a hash form.
 func (sd *SnapshotDesc) Name() string {
 	if len(sd.name) == 0 {
-		panic(fmt.Sprintf("Unable to identify snapshot name %+v", sd))
+		return sd.sds
 	}
 	return sd.name
 }
 
 func (sd *SnapshotDesc) SDS() string {
-	if len(sd.sds) == 0 {
-		panic(fmt.Sprintf("Unable to identify snapshot descriptor string %+v", sd))
-	}
 	return sd.sds
 }
 
+// CSIID returns the snapshot's ID, which is its name on the appliance.
 func (sd *SnapshotDesc) CSIID() string {
-	if len(sd.csiID) == 0 {
-		panic(fmt.Sprintf("Unable to identify snapshot csi id %+v", sd))
-	}
-	return sd.csiID
+	return sd.sds
 }
 
 func (sd *SnapshotDesc) GetVD() LunDesc {

@@ -158,8 +158,11 @@ sequenceDiagram
   `DELETE targets/<iqn>`. Not found is treated as success at each step.
 - **NFS publish** returns `{protocol_type: NFS, read_only, share_path}`.
   The controller adds `addrs`. **NFS unpublish** does nothing.
-- `node_id` is ignored on both protocols. Nothing restricts which node may
-  connect.
+- Since ADR 0003, a publish looks its `node_id` up among the cluster's
+  Node objects on both protocols, before any request to the appliance:
+  NotFound when the cluster has no such node, Unavailable when the
+  Kubernetes API does not answer or refuses. An unpublish still ignores
+  `node_id`. Nothing restricts which node may connect.
 
 ### ValidateVolumeCapabilities, GetCapacity
 

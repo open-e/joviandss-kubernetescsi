@@ -31,7 +31,10 @@ import (
 
 const resourceNamePattern = `/([\w\-\/]+)`
 
-const originNamePattern = `(?P<pool>[\w\-\.]+)/(?P<volume>[\w\-\.]+)@(?P<snapshot>[\w\-\.]+)`
+// originNamePattern reads an origin, pool/volume@snapshot, whole: a
+// snapshot's name may hold ":" and " ", and a name read short is another
+// snapshot (question 121).
+const originNamePattern = `^(?P<pool>[^/@]+)/(?P<volume>[^/@]+)@(?P<snapshot>[^/@]+)$`
 
 var (
 	resourceNameRegexp = regexp.MustCompile(resourceNamePattern)
@@ -238,6 +241,22 @@ func (v *ResourceVolume) GetSize() int64 {
 	return v.size
 }
 
+// GetBlockSize returns the volblocksize of the volume in bytes, sent as a
+// string of digits such as "65536", and 0 when the reply does not give it
+// or it does not convert. The key is optional, outside checkRequired, so
+// that a volume without it still lists.
+func (v *ResourceVolume) GetBlockSize() int64 {
+	var s string
+	if len(v.Volblocksize) == 0 || json.Unmarshal(v.Volblocksize, &s) != nil {
+		return 0
+	}
+	n, err := parseNumber("volblocksize", s)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // OriginVolume returns the volume a clone was made from, and "" for a volume
 // that is not a clone.
 func (v *ResourceVolume) OriginVolume() string {
@@ -329,6 +348,10 @@ func (p *ResourcePool) GetAvailable() int64 {
 
 func (t *ResourceTarget) checkRequired(keys map[string]json.RawMessage) error {
 	return requireKeys(keys, "active")
+}
+
+func (t *ResourceTargetLun) checkRequired(keys map[string]json.RawMessage) error {
+	return requireKeys(keys, "name", "lun", "mode")
 }
 
 ///////////////////////////////////////////////////////////////////////////////

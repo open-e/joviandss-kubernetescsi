@@ -22,7 +22,15 @@ type GeneralVolume struct {
 	OVolume   string
 	OSnapshot string
 	Size      int64
+	// BlockSize is the volblocksize of a zvol, in bytes, which a clone
+	// keeps; unknownBlockSize when the zvol does not give it. The NFS
+	// driver leaves it at 0 (question 105).
+	BlockSize int64
 }
+
+// unknownBlockSize is the block size of a zvol that does not give its own:
+// 1 MiB, which every block size that JovianDSS takes divides.
+const unknownBlockSize = 1 << 20
 
 func (gv *GeneralVolume) OriginVolume() string {
 	return gv.OVolume

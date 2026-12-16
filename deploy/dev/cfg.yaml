@@ -11,12 +11,13 @@ endpoint :
   prot: https
   pool: Pool-0  # Pool-0
   tries: 3
-  idletimeout: 30s
+  idletimeout: 120s
 iscsi:
   iqn : iqn.csi.2019-04 
   addrs:
     - 172.29.0.172
   port: 3260
+  # blocksize: 65536 # bytes of a block of a new volume: 4096 to 1048576, a power of 2
 nfs:
   addrs:
     - 172.29.0.172

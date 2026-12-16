@@ -99,7 +99,7 @@ spec:
             - --nodeid=$(KUBE_NODE_NAME)
             - --node
             - --identity
-            - --loglevel=DEBUG
+            - --loglevel=INFO
               #- --config=/config/node-cfg.yaml
 
           env:
@@ -107,6 +107,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # The path of iscsiadm on the host, here the path on Talos.
+            # Give the path your hosts use, or take the variable out: the
+            # image then tries /usr/sbin/iscsiadm, /sbin/iscsiadm and
+            # /usr/local/sbin/iscsiadm in turn.
+            - name: ISCSIADM_HOST_PATH
+              value: /usr/local/sbin/iscsiadm
           volumeMounts:
             - name: host
               mountPath: /host
@@ -114,8 +120,11 @@ spec:
               mountPath: /csi
             #- name: config
             #  mountPath: /config
+            # the kubelet's directory, with the staging paths and the pods'
+            # directories: a mount made here reaches the host and outlives
+            # a restart of this container
             - name: mount-dir
-              mountPath: /var/lib/kubelet/pods
+              mountPath: /var/lib/kubelet
               mountPropagation: Bidirectional
             - mountPath: /var/lib/iscsi
               #  readOnly: true
@@ -147,7 +156,7 @@ spec:
             type: DirectoryOrCreate
         - name: mount-dir
           hostPath:
-            path: /var/lib/kubelet/pods
+            path: /var/lib/kubelet
             type: Directory
         - name: config
           secret:

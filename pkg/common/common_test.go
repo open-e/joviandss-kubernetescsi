@@ -88,7 +88,7 @@ func TestGuideExamplesAreReadAsWritten(t *testing.T) {
 		if len(e.Addrs) != 1 || e.Addrs[0] != "192.168.0.100" || e.Port != 82 || e.User != "admin" || e.Pass != "admin" {
 			t.Errorf("%s: the endpoint is read as %+v", name, e.Addrs)
 		}
-		if e.IdleTimeOut != "30s" || e.Tries != 3 || e.RetryDelay != "1s" || e.Prot != "" {
+		if e.IdleTimeOut != "120s" || e.Tries != 3 || e.RetryDelay != "1s" || e.Prot != "" {
 			t.Errorf("%s: idletimeout %q, tries %d, retrydelay %q, prot %q", name, e.IdleTimeOut, e.Tries, e.RetryDelay, e.Prot)
 		}
 		if strings.Contains(text, "iscsi:") {

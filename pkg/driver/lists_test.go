@@ -28,7 +28,7 @@ func TestListAllVolumes(t *testing.T) {
 	app := newFakeAppliance(t)
 	var list []object
 	for i := 0; i < 250; i++ {
-		name := fmt.Sprintf("vp_pvc-%04d", i)
+		name := fmt.Sprintf("v_pvc-%04d", i)
 		if i%10 == 3 {
 			name = fmt.Sprintf("backup-%04d", i) // made by hand
 		}
@@ -83,7 +83,7 @@ func TestListAllVolumes(t *testing.T) {
 // The NFS driver lists the NAS volumes the same way.
 func TestListAllNASVolumes(t *testing.T) {
 	app := newFakeAppliance(t)
-	list := []object{nasVolumeObject("vp_b"), nasVolumeObject("by-hand"), nasVolumeObject("vp_a"), nasVolumeObject("vp_c")}
+	list := []object{nasVolumeObject("v_b"), nasVolumeObject("by-hand"), nasVolumeObject("v_a"), nasVolumeObject("v_c")}
 	app.on("GET", pool0+"/nas-volumes", pages(func() []object { return list }))
 	d := app.nfs()
 
@@ -96,7 +96,7 @@ func TestListAllNASVolumes(t *testing.T) {
 		t.Errorf("the requests of a list of four: %q", got)
 	}
 	page := vols.([]jrest.ResourceNASVolume)
-	if len(page) != 2 || page[0].Name != "vp_a" || page[1].Name != "vp_b" || next == nil {
+	if len(page) != 2 || page[0].Name != "v_a" || page[1].Name != "v_b" || next == nil {
 		t.Fatalf("the first call: %d volumes, token %v", len(page), next)
 	}
 	token, err = NewCSIListingTokenFromTokenString(next.Token(), VolumesList())
@@ -105,7 +105,7 @@ func TestListAllNASVolumes(t *testing.T) {
 	}
 	vols, next, err = d.ListAllVolumes(app.ctx, "Pool-0", 2, token)
 	page = vols.([]jrest.ResourceNASVolume)
-	if err != nil || len(page) != 1 || page[0].Name != "vp_c" || next != nil {
+	if err != nil || len(page) != 1 || page[0].Name != "v_c" || next != nil {
 		t.Errorf("the second call: %d volumes, token %v, error %v", len(page), next, err)
 	}
 }
@@ -113,20 +113,32 @@ func TestListAllNASVolumes(t *testing.T) {
 // Both lists of all snapshots return the snapshots of zvols and of NAS
 // volumes together. Each driver drops those of the other kind, without a
 // warning, and keeps a parent of another kind; the order is by the parent's
-// name and then by the snapshot's.
+// name and then by the snapshot's. Each lists a snapshot under its name
+// and its volume's, whoever named them, and leaves out, with a warning, an
+// entry whose names are no IDs: a name of more than 128 bytes, a volume's
+// name with a character that a volume's name does not hold, and a
+// snapshot's name that ends in a space.
 func TestListAllSnapshotsDropsTheOtherKind(t *testing.T) {
 	app := newFakeAppliance(t)
+	long := "s_" + strings.Repeat("a", 126) // 128 bytes, the longest ID
 	list := []object{
-		snapshotObject("vp_b", "sp_1", jrest.SnapshotParentVolume),
-		snapshotObject("vp_n", "sp_1", jrest.SnapshotParentNASVolume),
-		snapshotObject("vp_a", "sp_2", jrest.SnapshotParentVolume),
-		snapshotObject("vp_a", "sp_1", jrest.SnapshotParentVolume),
-		snapshotObject("vp_n", "sp_0", jrest.SnapshotParentNASVolume),
-		snapshotObject("vp_x", "sp_9", 7),                               // a kind no recording shows
-		snapshotObject("vp_a", "vp_clone", jrest.SnapshotParentVolume),  // an intermediate snapshot
-		snapshotObject("by-hand", "sp_1", jrest.SnapshotParentVolume),   // a parent the plugin did not make
-		snapshotObject("vp_a", "auto-0001", jrest.SnapshotParentVolume), // a snapshot the plugin did not make
-		snapshotObject("vp_n", "auto-0002", jrest.SnapshotParentNASVolume),
+		snapshotObject("v_b", "s_1", jrest.SnapshotParentVolume),
+		snapshotObject("v_n", "s_1", jrest.SnapshotParentNASVolume),
+		snapshotObject("v_a", "s_2", jrest.SnapshotParentVolume),
+		snapshotObject("v_a", "s_1", jrest.SnapshotParentVolume),
+		snapshotObject("v_n", "s_0", jrest.SnapshotParentNASVolume),
+		snapshotObject("v_x", "s_9", 7),                                // a kind no recording shows
+		snapshotObject("v_a", "v_clone", jrest.SnapshotParentVolume),   // an intermediate snapshot
+		snapshotObject("by-hand", "s_1", jrest.SnapshotParentVolume),   // a parent the plugin did not make
+		snapshotObject("v_a", "auto-0001", jrest.SnapshotParentVolume), // a snapshot the plugin did not make
+		snapshotObject("v_n", "auto-0002", jrest.SnapshotParentNASVolume),
+		snapshotObject("v_a", long, jrest.SnapshotParentVolume),
+		snapshotObject("v_a", long+"a", jrest.SnapshotParentVolume),                      // 129 bytes
+		snapshotObject("v_"+strings.Repeat("b", 127), "s_1", jrest.SnapshotParentVolume), // a parent of 129 bytes
+		snapshotObject("v_a.b", "s_1", jrest.SnapshotParentVolume),                       // a parent no volume ID names
+		snapshotObject("v_a", "daily 1", jrest.SnapshotParentVolume),                     // a space inside
+		snapshotObject("v_a", "daily ", jrest.SnapshotParentVolume),                      // a space at the end
+		snapshotObject("v_n", "daily ", jrest.SnapshotParentNASVolume),
 	}
 	app.on("GET", pool0+"/volumes/snapshots", pages(func() []object { return list }))
 	app.on("GET", pool0+"/nas-volumes/snapshots", pages(func() []object { return list }))
@@ -140,16 +152,16 @@ func TestListAllSnapshotsDropsTheOtherKind(t *testing.T) {
 	for _, s := range snaps.([]jrest.ResourceSnapshotShort) {
 		got = append(got, s.Parent.Name+"@"+s.Name)
 	}
-	if want := []string{"vp_a@sp_1", "vp_a@sp_2", "vp_b@sp_1", "vp_x@sp_9"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"by-hand@s_1", "v_a@auto-0001", "v_a@daily 1", "v_a@s_1", "v_a@s_2", "v_a@" + long, "v_a@v_clone", "v_b@s_1", "v_x@s_9"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the iSCSI list of all snapshots: %q, want %q", got, want)
 	}
 	if got := app.seen(); !reflect.DeepEqual(got, []string{"GET " + pool0 + "/volumes/snapshots?page=0&per_page=100"}) {
 		t.Errorf("the iSCSI list sent %q", got)
 	}
-	// three names the plugin did not make among the zvol snapshots, and
+	// four entries whose names are no IDs among the zvol snapshots, and
 	// none of the NAS snapshots, which are dropped before the name check
-	if len(app.warned) != 3 {
-		t.Errorf("the iSCSI list warned %d times, want 3: %q", len(app.warned), app.warned)
+	if len(app.warned) != 4 {
+		t.Errorf("the iSCSI list warned %d times, want 4: %q", len(app.warned), app.warned)
 	}
 
 	app.warned = nil
@@ -161,7 +173,7 @@ func TestListAllSnapshotsDropsTheOtherKind(t *testing.T) {
 	for _, s := range snaps.([]jrest.ResourceNASSnapshotShort) {
 		got = append(got, s.Parent.Name+"@"+s.Name)
 	}
-	if want := []string{"vp_n@sp_0", "vp_n@sp_1", "vp_x@sp_9"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"v_n@auto-0002", "v_n@s_0", "v_n@s_1", "v_x@s_9"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the NFS list of all snapshots: %q, want %q", got, want)
 	}
 	if got := app.seen(); !reflect.DeepEqual(got, []string{"GET " + pool0 + "/nas-volumes/snapshots?page=0&per_page=100"}) {
@@ -177,16 +189,17 @@ func TestListAllSnapshotsDropsTheOtherKind(t *testing.T) {
 // a place of its own: two snapshots of one volume never share a token.
 func TestListVolumeSnapshots(t *testing.T) {
 	app := newFakeAppliance(t)
-	vd, err := NewVolumeDescFromVDS("vp_a")
+	vd, err := NewVolumeDescFromVDS("v_a")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var list []object
 	for i := 0; i < 7; i++ {
-		list = append(list, snapshotObject("vp_a", fmt.Sprintf("sp_%d", 6-i), jrest.SnapshotParentVolume))
+		list = append(list, snapshotObject("v_a", fmt.Sprintf("s_%d", 6-i), jrest.SnapshotParentVolume))
 	}
-	list = append(list, snapshotObject("vp_a", "vp_clone", jrest.SnapshotParentVolume))
-	app.on("GET", pool0+"/volumes/vp_a/snapshots", pages(func() []object { return list }))
+	list = append(list, snapshotObject("v_a", "v_clone", jrest.SnapshotParentVolume)) // an intermediate snapshot
+	list = append(list, snapshotObject("v_a", "daily ", jrest.SnapshotParentVolume))  // no ID: it ends in a space
+	app.on("GET", pool0+"/volumes/v_a/snapshots", pages(func() []object { return list }))
 	d := app.iscsi()
 
 	var got, tokens []string
@@ -209,21 +222,21 @@ func TestListVolumeSnapshots(t *testing.T) {
 		ts = next.Token()
 		tokens = append(tokens, ts)
 	}
-	if want := []string{"sp_0", "sp_1", "sp_2", "sp_3", "sp_4", "sp_5", "sp_6"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"s_0", "s_1", "s_2", "s_3", "s_4", "s_5", "s_6", "v_clone"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the snapshots of the volume: %q, want %q", got, want)
 	}
 	if len(tokens) != 2 || tokens[0] == tokens[1] {
 		t.Errorf("the tokens of the walk: %q, want two that differ", tokens)
 	}
 	for _, line := range app.seen() {
-		if line != "GET "+pool0+"/volumes/vp_a/snapshots?page=0&per_page=100" {
+		if line != "GET "+pool0+"/volumes/v_a/snapshots?page=0&per_page=100" {
 			t.Errorf("the list sent %s", line)
 		}
 	}
 
 	// a volume that is gone: the error of the appliance is the error of the call
-	app.on("GET", pool0+"/volumes/vp_a/snapshots", func(fakeRequest) (int, interface{}) {
-		return 404, appError("opene.exceptions.ItemNotFoundError", -1, "Resource Pool-0/vp_a not found.")
+	app.on("GET", pool0+"/volumes/v_a/snapshots", func(fakeRequest) (int, interface{}) {
+		return 404, appError("opene.exceptions.ItemNotFoundError", -1, "Resource Pool-0/v_a not found.")
 	})
 	token, _ := NewCSIListingTokenFromTokenString("", VolumeSnapshotsList(vd.VDS()))
 	snaps, next, rerr := d.ListVolumeSnapshots(app.ctx, "Pool-0", vd, 3, token)
@@ -236,13 +249,13 @@ func TestListVolumeSnapshots(t *testing.T) {
 // are one object, the entry read later, and twice when they are two.
 func TestListMergesTheEntriesOfOneName(t *testing.T) {
 	app := newFakeAppliance(t)
-	older := volumeObject("vp_a")
+	older := volumeObject("v_a")
 	older["volsize"] = "1073741824"
-	newer := volumeObject("vp_a")
+	newer := volumeObject("v_a")
 	newer["volsize"] = "2147483648" // the same volume, grown during the read
-	remade := volumeObject("vp_b")
+	remade := volumeObject("v_b")
 	remade["guid"] = "another" // deleted and made again under its name
-	list := []object{older, volumeObject("vp_b"), newer, remade}
+	list := []object{older, volumeObject("v_b"), newer, remade}
 	app.on("GET", pool0+"/volumes", pages(func() []object { return list }))
 
 	token, _ := NewCSIListingTokenFromTokenString("", VolumesList())
@@ -254,7 +267,7 @@ func TestListMergesTheEntriesOfOneName(t *testing.T) {
 	for _, v := range vols.([]jrest.ResourceVolume) {
 		got = append(got, fmt.Sprintf("%s %d %s", v.Name, v.GetSize(), v.Guid))
 	}
-	want := []string{"vp_a 2147483648 guid-vp_a", "vp_b 1073741824 guid-vp_b", "vp_b 1073741824 another"}
+	want := []string{"v_a 2147483648 guid-v_a", "v_b 1073741824 guid-v_b", "v_b 1073741824 another"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the volumes: %q, want %q", got, want)
 	}

@@ -41,6 +41,7 @@ var callRequests = map[string]struct {
 	"GetPool":                      {"GET", "/api/v4/pools/Pool-0", []int{200}},
 	"GetVolume":                    {"GET", "/api/v4/pools/Pool-0/volumes/v", []int{200}},
 	"CreateVolume":                 {"POST", "/api/v4/pools/Pool-0/volumes", []int{201, 200}},
+	"SetVolumeSize":                {"PUT", "/api/v4/pools/Pool-0/volumes/v", []int{201}},
 	"DeleteVolume":                 {"DELETE", "/api/v4/pools/Pool-0/volumes/v", []int{204, 200}},
 	"GetVolumesEntries":            {"GET", "/api/v4/pools/Pool-0/volumes" + listQuery, []int{200}},
 	"GetVolumeSnapshot":            {"GET", "/api/v4/pools/Pool-0/volumes/v/snapshots/s", []int{200}},
@@ -55,9 +56,11 @@ var callRequests = map[string]struct {
 	"CreateTarget":                 {"POST", "/api/v4/pools/Pool-0/san/iscsi/targets", []int{201, 200}},
 	"DeleteTarget":                 {"DELETE", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget, []int{204}},
 	"AttachVolumeToTarget":         {"POST", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget + "/luns", []int{201, 200}},
+	"GetTargetLuns":                {"GET", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget + "/luns", []int{200}},
 	"DettachVolumeFromTarget":      {"DELETE", "/api/v4/pools/Pool-0/san/iscsi/targets/" + testTarget + "/luns/v", []int{204}},
 	"GetNASVolume":                 {"GET", "/api/v4/pools/Pool-0/nas-volumes/d", []int{200}},
 	"CreateNASVolume":              {"POST", "/api/v4/pools/Pool-0/nas-volumes", []int{201, 200}},
+	"SetNASVolumeQuota":            {"PUT", "/api/v4/pools/Pool-0/nas-volumes/d", []int{201}},
 	"DeleteNASVolume":              {"DELETE", "/api/v4/pools/Pool-0/nas-volumes/d", []int{204}},
 	"GetNASVolumesEntries":         {"GET", "/api/v4/pools/Pool-0/nas-volumes" + listQuery, []int{200}},
 	"GetNASVolumeSnapshotsEntries": {"GET", "/api/v4/pools/Pool-0/nas-volumes/d/snapshots" + listQuery, []int{200}},
@@ -161,8 +164,9 @@ func TestStatusThatIsNoSuccess(t *testing.T) {
 	}
 }
 
-// The request log is one Debug line for each reply: the method, the path
-// and the status. Neither the body of a request, which can hold a CHAP
+// The request log is one Debug line for each request: the method, the
+// path and the status, then the duration, the local port and the reuse of
+// its connection. Neither the body of a request, which can hold a CHAP
 // password, nor a header, which holds the REST password, reaches the log
 // at any level, whether the call succeeds or fails.
 func TestRequestLogHoldsNoSecret(t *testing.T) {
@@ -210,7 +214,7 @@ func TestRequestLogHoldsNoSecret(t *testing.T) {
 					t.Errorf("status %d: a log line holds %q: %s", reply.status, secret, line)
 				}
 			}
-			if e.Level == logrus.DebugLevel && e.Message == fmt.Sprintf("POST api/v4/pools/Pool-0/san/iscsi/targets: %d", reply.status) {
+			if e.Level == logrus.DebugLevel && strings.HasPrefix(e.Message, fmt.Sprintf("POST api/v4/pools/Pool-0/san/iscsi/targets: %d (", reply.status)) {
 				requestLines++
 			}
 		}

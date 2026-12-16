@@ -11,7 +11,7 @@ endpoint :
   # self-signed certificate set one of these (docs/configuration.md):
   # cafile: /config/ca.pem # the certificate of the storage, or of its CA
   # insecure: true         # no check at all
-  idletimeout: 30s
+  idletimeout: 120s
   tries: 3        # a GET answered without data is sent this many times in all
   retrydelay: 1s  # the pause before it is sent again
 iscsi:
@@ -19,6 +19,7 @@ iscsi:
   addrs:
     - 192.168.0.100 # IP address that would be used to attach volumes over ISCSI
   port: 3260
+  # blocksize: 65536 # bytes of a block of a new volume: 4096 to 1048576, a power of 2
 nfs:
   addrs:
     - 192.168.0.100

@@ -344,6 +344,23 @@ type ResourceTarget struct {
 	VipAllowedPortals   json.RawMessage `json:"vip_allowed_portals"`
 }
 
+// ResourceTargetLun is one volume attached to a target: an item of
+// GET pools/<pool>/san/iscsi/targets/<target>/luns, from the path file
+// pools/+poolname+/san/iscsi/targets/+targetname+/luns.yaml.
+type ResourceTargetLun struct {
+	Name string `json:"name"` // required: the zvol, without the pool
+	Lun  int64  `json:"lun"`  // required: the LUN number on the target
+	Mode string `json:"mode"` // required: wt, or ro for a read-only LUN
+
+	// Not read: kept as sent, so that no type of theirs can fail.
+	BlockSize       json.RawMessage `json:"block_size"`
+	DeviceHandler   json.RawMessage `json:"device_handler"`
+	Eui             json.RawMessage `json:"eui"`
+	ProdId          json.RawMessage `json:"prod_id"`
+	ScsiId          json.RawMessage `json:"scsi_id"`
+	ThinProvisioned json.RawMessage `json:"thin_provisioned"`
+}
+
 // ShareNFS is the nfs object of a share, from shares/+sharename+.yaml. Nothing
 // reads it.
 type ShareNFS struct {

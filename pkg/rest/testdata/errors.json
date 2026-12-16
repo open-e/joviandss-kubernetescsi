@@ -574,6 +574,34 @@
   "code_before": "FailureUnknown"
  },
  {
+  "call": "SetVolumeSize",
+  "kind": "ValidationError_6317af",
+  "status": 400,
+  "class": "jsonschema.exceptions.ValidationError",
+  "errno": "missing",
+  "pattern": "",
+  "file": "errors/SetVolumeSize/400_ValidationError_6317af.json",
+  "recorded": "20261107-010938 crude/volume.hurl: put-two-keys",
+  "code": 1,
+  "code_name": "FailureUnknown",
+  "kind_code": 5001,
+  "code_before": "new call"
+ },
+ {
+  "call": "SetVolumeSize",
+  "kind": "ZfsResourceError1ZfsResourceNotFoundInThis_3b952d",
+  "status": 500,
+  "class": "zfslib.zfsapi.resources.ZfsResourceError",
+  "errno": 1,
+  "pattern": "^Zfs resource: [\\s\\S]*/[\\s\\S]* not found in this collection\\.$",
+  "file": "errors/SetVolumeSize/500_ZfsResourceError1ZfsResourceNotFoundInThis_3b952d.json",
+  "recorded": "20261107-010938 crude/volume.hurl: missing-update",
+  "code": 5,
+  "code_name": "ResourceDNE",
+  "kind_code": 3030,
+  "code_before": "new call"
+ },
+ {
   "call": "DeleteVolume",
   "kind": "ValidationError_6317af",
   "status": 400,
@@ -2395,6 +2423,34 @@
   "code_before": "ResourceBusy"
  },
  {
+  "call": "GetTargetLuns",
+  "kind": "ItemNotFoundErrorTargetNotExists",
+  "status": 404,
+  "class": "opene.exceptions.ItemNotFoundError",
+  "errno": "missing",
+  "pattern": "^Target [\\s\\S]* not exists\\.$",
+  "file": "errors/GetTargetLuns/404_ItemNotFoundErrorTargetNotExists.json",
+  "recorded": "20261107-010938 crude/iscsi-lun-delete-target.hurl: after-list-luns",
+  "code": 15,
+  "code_name": "ResourceDNETarget",
+  "kind_code": 4010,
+  "code_before": "new call"
+ },
+ {
+  "call": "GetTargetLuns",
+  "kind": "ItemNotFoundErrorTargetPartitionNotExists",
+  "status": 404,
+  "class": "opene.exceptions.ItemNotFoundError",
+  "errno": "missing",
+  "pattern": "^Target partition: [\\s\\S]* not exists\\.$",
+  "file": "errors/GetTargetLuns/404_ItemNotFoundErrorTargetPartitionNotExists.json",
+  "recorded": "20261107-010938 crude/pool-missing.hurl: get-san-iscsi-targets-targetname-luns-1",
+  "code": 17,
+  "code_name": "ResourceDNEPool",
+  "kind_code": 4011,
+  "code_before": "new call"
+ },
+ {
   "call": "DettachVolumeFromTarget",
   "kind": "ItemNotFoundErrorTargetNotExists",
   "status": 404,
@@ -3177,6 +3233,34 @@
   "code_name": "ResourceExists",
   "kind_code": 3036,
   "code_before": "ResourceExists"
+ },
+ {
+  "call": "SetNASVolumeQuota",
+  "kind": "ValidationError_6317af",
+  "status": 400,
+  "class": "jsonschema.exceptions.ValidationError",
+  "errno": "missing",
+  "pattern": "",
+  "file": "errors/SetNASVolumeQuota/400_ValidationError_6317af.json",
+  "recorded": "20261107-010938 crude/nas-volume-enum-values.hurl: put-quota-text-1gb-put",
+  "code": 1,
+  "code_name": "FailureUnknown",
+  "kind_code": 5001,
+  "code_before": "new call"
+ },
+ {
+  "call": "SetNASVolumeQuota",
+  "kind": "ZfsResourceError1ZfsResourceNotFoundInThis_3b952d",
+  "status": 500,
+  "class": "zfslib.zfsapi.resources.ZfsResourceError",
+  "errno": 1,
+  "pattern": "^Zfs resource: [\\s\\S]*/[\\s\\S]* not found in this collection\\.$",
+  "file": "errors/SetNASVolumeQuota/500_ZfsResourceError1ZfsResourceNotFoundInThis_3b952d.json",
+  "recorded": "20261107-010938 crude/nas-volume.hurl: missing-update",
+  "code": 5,
+  "code_name": "ResourceDNE",
+  "kind_code": 3030,
+  "code_before": "new call"
  },
  {
   "call": "DeleteNASVolume",

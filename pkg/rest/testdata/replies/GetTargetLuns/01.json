@@ -1,0 +1,1 @@
+{"data": [{"scsi_id": "97fc7a61c7612c1a", "block_size": 512, "mode": "wt", "prod_id": "Storage", "device_handler": "vdisk_blockio", "eui": "3937666337613631", "thin_provisioned": true, "name": "hurltest-20261107-010938-v4-lv", "lun": 0}], "error": null}

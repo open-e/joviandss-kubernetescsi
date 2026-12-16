@@ -18,19 +18,27 @@ The appliance still serves API v3, but the plugin no longer calls it.
 ## Plugin installation
 
 ### iSCSI
-[Here is a guide](doc/install.md) on how user can install iSCSI plugin using `kubectl`.
+[Here is a guide](docs/install.md) on how user can install iSCSI plugin using `kubectl`.
+
+The node plugin runs the host's `iscsiadm`, at the path that the variable `ISCSIADM_HOST_PATH` of the node manifest gives. Its flags are `--iqnprefix`, which has to hold the controller's `iscsi.iqn` (`iqn.csi.2019-04` by default), `--diskreadtimeout` (60 seconds by default), which a node whose iSCSI sessions take longer to recover can raise, and `--unmountattempts` (16 refused unmounts by default). ext4 is the only file system of the iSCSI build. See [Flags of the node plugin](docs/install.md#flags-of-the-node-plugin) and [Volumes and file systems](docs/install.md#volumes-and-file-systems).
 
 ### NFS
-[Here is a guide](doc/install-nfs.md) on how user can install NFS plugin.
+[Here is a guide](docs/install-nfs.md) on how user can install NFS plugin.
+
+The node plugin of the NFS build has the flag `--unmountattempts` (16 refused unmounts by default), see [Flags of the node plugin](docs/install-nfs.md#flags-of-the-node-plugin).
 
 `Helm` charts are comming...
+
+### Upgrade from an earlier release
+
+This release names volumes and snapshots in another way, and no longer serves the volumes that an earlier release named `vp_`, `vb_` or `vs_`. Read the upgrade notes of the [iSCSI](docs/install.md#upgrade-from-an-earlier-release) or the [NFS](docs/install-nfs.md#upgrade-from-an-earlier-release) installation guide, and the [changelog](CHANGELOG.md), before you upgrade.
 
 ## Plugin configuration
 
 General plugin configuration gets done by passing config file in form of kubernetes `secret`.
-You can check for example on how to expose config file to plugin in [installation guide](doc/install.md). 
-Check [iSCSI configuration document](doc/configuration.md) to learn about configurational options.
-For NFS please check [nfs installation guide](doc/install-nfs.md) and [NFS configuration document](doc/configuration.md)
+You can check for example on how to expose config file to plugin in [installation guide](docs/install.md). 
+Check [iSCSI configuration document](docs/configuration.md) to learn about configurational options.
+For NFS please check [nfs installation guide](docs/install-nfs.md) and [NFS configuration document](docs/configuration-nfs.md)
 
 ## Deploy iSCSI example applications
 
@@ -51,13 +59,21 @@ kubectl apply -f ./deploy/example/nginx-pvc.yaml
 
 In order to deploy application with pre provisioned volume administrator first have to create volume.
 It can be done with the help of [csc](https://github.com/rexray/gocsi/tree/master/csc) tool.
-Or it can be done manually with `JovianDSS` user interface or cli tool, keep in mind that for existing volume to be used it name have to start with `vp_` prefix.
+Or it can be done manually with `JovianDSS` user interface or cli tool, keep in mind that for existing volume to be used its name has to be `v_<name>`: the part after `v_` may hold only ASCII letters and digits, `_` and `-`, and the whole name has at most 128 characters.
 
 For instance if you have existing `zvol` on `JovianDSS` named `pv-test` and you want to attach it to nginx application running inside kubernetes:
 
-1. Rename volume `pv-test` to `vp_pv-test`.
+1. Rename volume `pv-test` to `v_pv-test`.
 2. Create *persistent volume*
-User can find example of persistent volumes at *deploy/example/pv-test.yaml*. In order to set your volume user is expected to change `spec: csi: volumeHandle` to exact name that volume have on JovianDSS pool.
+User can find example of persistent volumes at *deploy/example/pv-test.yaml*. In order to set your volume user is expected to change `spec: csi: volumeHandle` to exact name that volume have on JovianDSS pool, `v_pv-test` in the example:
+```yaml
+  csi:
+    driver: iscsi.csi.joviandss.open-e.com
+    volumeHandle: v_pv-test # This must be unique.
+    fsType: ext4
+    readOnly: false
+```
+The example names `fsType: ext4`, the only file system of the iSCSI build: a volume that holds no file system is formatted as ext4, and one that holds ext4 is mounted. For a volume that holds another file system, take the `fsType` line out, see [Using a volume that already exists](docs/volume-and-snapshot-naming.md#using-a-volume-that-already-exists).
 Once it it done *pv* can be created by calling:
 ```
 kubectl apply -f ./deploy/example/pv-test.yaml
@@ -86,7 +102,7 @@ kubectl apply -f ./deploy/example/pv-test-pvc-snapshot.yaml
 User can use same approach to for NFS based volumes.
 Examples for NFS volumes can be found in folder:
 ```
-deploy/examples/nfs
+deploy/example/nfs
 ```
 For instance installation of NGINX with NFS can be done by 
 

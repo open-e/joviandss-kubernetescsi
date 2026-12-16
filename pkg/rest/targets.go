@@ -28,6 +28,13 @@ func (s *RestEndpoint) AttachVolumeToTarget(ctx context.Context, pool string, tn
 	return s.request(ctx, "POST", path, desc, attachVolumeToTargetErrors, CodeCreated, CodeOK)
 }
 
+// GetTargetLuns reads the volumes attached to a target. A missing target is
+// RestErrorResourceDNETarget, and a missing pool RestErrorResourceDNEPool.
+func (s *RestEndpoint) GetTargetLuns(ctx context.Context, pool string, tname string) ([]ResourceTargetLun, RestError) {
+	path := apiPath("/pools/%s/san/iscsi/targets/%s/luns", pool, tname)
+	return readItems[ResourceTargetLun](ctx, s, path, getTargetLunsErrors)
+}
+
 // DettachVolumeFromTarget removes a volume from a target. Its three replies
 // of 404 are three errors: the pool is missing (RestErrorResourceDNEPool),
 // the target is missing (RestErrorResourceDNETarget), and the volume is not

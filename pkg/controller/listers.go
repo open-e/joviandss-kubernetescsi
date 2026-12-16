@@ -51,21 +51,13 @@ func completeListResponseFromSnapshotShort(ctx context.Context, lsr *csi.ListSna
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			vd, err := jdrvr.NewVolumeDescFromVDS(s.Parent.Name)
-			if err != nil {
-				l.Warnf("Volume name has incompatible format %s", s.Parent.Name)
-				continue
-			}
-			sd, err := jdrvr.NewSnapshotDescFromSDS(vd, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(s.Parent.Name, s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: vd.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},
@@ -81,21 +73,13 @@ func completeListResponseFromSnapshotShort(ctx context.Context, lsr *csi.ListSna
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			vd, err := jdrvr.NewVolumeDescFromVDS(s.Parent.Name)
-			if err != nil {
-				l.Warnf("Volume name has incompatible format %s", s.Parent.Name)
-				continue
-			}
-			sd, err := jdrvr.NewSnapshotDescFromSDS(vd, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(s.Parent.Name, s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: vd.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},
@@ -123,16 +107,13 @@ func completeListResponseFromVolumeSnapshots(ctx context.Context, lsr *csi.ListS
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			sd, err := jdrvr.NewSnapshotDescFromSDS(ld, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(ld.VDS(), s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: ld.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},
@@ -147,16 +128,13 @@ func completeListResponseFromVolumeSnapshots(ctx context.Context, lsr *csi.ListS
 		for _, s := range snaps {
 			ts := timestamppb.New(s.Properties.GetCreation())
 
-			sd, err := jdrvr.NewSnapshotDescFromSDS(ld, s.Name)
-			if err != nil {
-				l.Warnf("Snapshot name has incompatible format %s", s.Name)
-				continue
-			}
+			// the driver listed the entry by its names, which are its IDs
+			sd := jdrvr.NewSnapshotDescOfNames(ld.VDS(), s.Name)
 
 			entries[i] = &csi.ListSnapshotsResponse_Entry{
 				Snapshot: &csi.Snapshot{
 					SnapshotId:     sd.CSIID(),
-					SourceVolumeId: ld.CSIID(),
+					SourceVolumeId: sd.GetVD().CSIID(),
 					CreationTime:   ts,
 					ReadyToUse:     true,
 				},
@@ -188,38 +166,12 @@ func completeListResponseFromVolume(ctx context.Context, lsr *csi.ListVolumesRes
 				l.Warnf("Volume name has incompatible format %s", v.Name)
 				continue
 			}
-			var contentSource *csi.VolumeContentSource
-
-			osds := v.OriginSnapshot()
-			if len(osds) > 0 {
-				if jdrvr.IsSDS(osds) {
-					if sd, err := jdrvr.NewSnapshotDescFromSDS(vd, osds); err != nil {
-						contentSource = &csi.VolumeContentSource{
-							Type: &csi.VolumeContentSource_Snapshot{
-								Snapshot: &csi.VolumeContentSource_SnapshotSource{
-									SnapshotId: sd.CSIID(),
-								},
-							},
-						}
-					}
-				} else if jdrvr.IsVDS(osds) {
-					if vd, err := jdrvr.NewVolumeDescFromVDS(osds); err == nil {
-						contentSource = &csi.VolumeContentSource{
-							Type: &csi.VolumeContentSource_Volume{
-								Volume: &csi.VolumeContentSource_VolumeSource{
-									VolumeId: vd.CSIID(),
-								},
-							},
-						}
-					}
-				}
-			}
 
 			entries[i] = &csi.ListVolumesResponse_Entry{
 				Volume: &csi.Volume{
 					CapacityBytes: v.GetSize(),
 					VolumeId:      vd.CSIID(),
-					ContentSource: contentSource,
+					ContentSource: listedSource(vd, v.OriginVolume(), v.OriginSnapshot()),
 				},
 			}
 			i += 1
@@ -234,38 +186,12 @@ func completeListResponseFromVolume(ctx context.Context, lsr *csi.ListVolumesRes
 				l.Warnf("Volume name has incompatible format %s", v.Name)
 				continue
 			}
-			var contentSource *csi.VolumeContentSource
-
-			osds := v.OriginSnapshot()
-			if len(osds) > 0 {
-				if jdrvr.IsSDS(osds) {
-					if sd, err := jdrvr.NewSnapshotDescFromSDS(vd, osds); err != nil {
-						contentSource = &csi.VolumeContentSource{
-							Type: &csi.VolumeContentSource_Snapshot{
-								Snapshot: &csi.VolumeContentSource_SnapshotSource{
-									SnapshotId: sd.CSIID(),
-								},
-							},
-						}
-					}
-				} else if jdrvr.IsVDS(osds) {
-					if vd, err := jdrvr.NewVolumeDescFromVDS(osds); err == nil {
-						contentSource = &csi.VolumeContentSource{
-							Type: &csi.VolumeContentSource_Volume{
-								Volume: &csi.VolumeContentSource_VolumeSource{
-									VolumeId: vd.CSIID(),
-								},
-							},
-						}
-					}
-				}
-			}
 
 			entries[i] = &csi.ListVolumesResponse_Entry{
 				Volume: &csi.Volume{
 					CapacityBytes: v.GetSize(),
 					VolumeId:      vd.CSIID(),
-					ContentSource: contentSource,
+					ContentSource: listedSource(vd, v.OriginVolume(), v.OriginSnapshot()),
 				},
 			}
 			i += 1
@@ -274,4 +200,48 @@ func completeListResponseFromVolume(ctx context.Context, lsr *csi.ListVolumesRes
 	}
 
 	return nil
+}
+
+// listedSource gives the source of the listed volume vd from its origin,
+// <ovolume>@<osnapshot> (question 59):
+//
+//   - the snapshot vd was cloned from, which has vd's own name or the hash
+//     form of its CSI name (question 90): vd is cloned from ovolume;
+//   - a snapshot whose name the plugin reads as a snapshot: vd is made from
+//     that snapshot, whose ID is its name;
+//   - any other: no source.
+//
+// A source is reported only when the plugin reads the name of the origin
+// volume too, and when the reported ID fits in an ID, so that the list
+// holds no ID that another call refuses. No descriptor is built from a read
+// that failed.
+func listedSource(vd *jdrvr.VolumeDesc, ovolume, osnapshot string) *csi.VolumeContentSource {
+	if len(ovolume) == 0 || len(osnapshot) == 0 {
+		return nil
+	}
+	if len(ovolume) > jcom.MaxID || len(osnapshot) > jcom.MaxID {
+		return nil
+	}
+	ovd, err := jdrvr.NewVolumeDescFromVDS(ovolume)
+	if err != nil {
+		return nil
+	}
+	if jdrvr.IsIntermediateSnapshotOf(osnapshot, vd) {
+		// the intermediate snapshot of a clone: vd is a clone of ovolume
+		return &csi.VolumeContentSource{
+			Type: &csi.VolumeContentSource_Volume{
+				Volume: &csi.VolumeContentSource_VolumeSource{VolumeId: ovd.CSIID()},
+			},
+		}
+	}
+	// a snapshot of the origin volume, whose ID is its name
+	sd, err := jdrvr.NewSnapshotDescFromSDS(ovd, osnapshot)
+	if err != nil {
+		return nil
+	}
+	return &csi.VolumeContentSource{
+		Type: &csi.VolumeContentSource_Snapshot{
+			Snapshot: &csi.VolumeContentSource_SnapshotSource{SnapshotId: sd.CSIID()},
+		},
+	}
 }

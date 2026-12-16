@@ -28,7 +28,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -44,6 +46,9 @@ const (
 	defaultTries        = 3 // the first request and two more
 	defaultRetryDelay   = time.Second
 	defaultMaxReplySize = 1 << 20 // 1 MiB
+	// defaultIdleTimeout bounds one whole request. It is longer than the
+	// slowest volume delete recorded, 112 s in a pool of a hundred volumes.
+	defaultIdleTimeout = 120 * time.Second
 )
 
 // RestProxy - request client for any REST API
@@ -99,16 +104,33 @@ func (rp *RestProxy) Send(ctx context.Context, method string, path string, data 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "Kubernetes CSI Plugin")
 
+	// The connection the request goes out on, for the request log.
+	var conn httptrace.GotConnInfo
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { conn = info },
+	}))
+
+	start := time.Now()
 	res, err := rp.httpRestProxy.Do(req)
+	took := time.Since(start)
+
+	// The request log: one line for each request, with the method, the path
+	// with its query string, the status or the error of a request that got
+	// no reply, how long it took, and the local port and reuse of its
+	// connection.
+	var outcome string
+	if err != nil {
+		outcome = err.Error()
+	} else {
+		outcome = strconv.Itoa(res.StatusCode)
+	}
+	jcom.LFC(ctx).WithFields(logrus.Fields{"func": "Send", "section": "rest"}).
+		Debugf("%s %s: %s (%s, local port %s, reused %t)", method, path, outcome, took, localPort(conn.Conn), conn.Reused)
+
 	if err != nil {
 		return 0, nil, transportError(err) // res is nil: no reply came
 	}
 	defer res.Body.Close()
-
-	// The request log: one line for each reply, with the method, the path
-	// with its query string and the status.
-	jcom.LFC(ctx).WithFields(logrus.Fields{"func": "Send", "section": "rest"}).
-		Debugf("%s %s: %d", method, path, res.StatusCode)
 
 	// No more of a reply is read than one byte past maxreplysize: that byte
 	// tells a reply over the limit from one of exactly the limit, which a
@@ -122,6 +144,18 @@ func (rp *RestProxy) Send(ctx context.Context, method string, path string, data 
 			fmt.Sprintf("reply larger than maxreplysize, %d bytes", rp.maxReplySize))
 	}
 	return res.StatusCode, reply, nil
+}
+
+// localPort names the local port of a request's connection, or "none" when
+// the request got no connection.
+func localPort(c net.Conn) string {
+	if c == nil {
+		return "none"
+	}
+	if a, ok := c.LocalAddr().(*net.TCPAddr); ok {
+		return strconv.Itoa(a.Port)
+	}
+	return c.LocalAddr().String()
 }
 
 // transportError names the kind of failure of a request that got no reply.
@@ -182,9 +216,12 @@ func SetupRestProxy(rp *RestProxy, cfg *jcom.RestEndpointCfg, l *logrus.Entry) e
 	if cfg.Prot != "" && cfg.Prot != "https" {
 		return fmt.Errorf("prot: %q is refused, the plugin uses https only", cfg.Prot)
 	}
-	timeout, err := time.ParseDuration(cfg.IdleTimeOut)
-	if err != nil {
-		return fmt.Errorf("idletimeout: %w", err)
+	var err error
+	timeout := defaultIdleTimeout
+	if cfg.IdleTimeOut != "" {
+		if timeout, err = time.ParseDuration(cfg.IdleTimeOut); err != nil {
+			return fmt.Errorf("idletimeout: %w", err)
+		}
 	}
 	retryDelay := defaultRetryDelay
 	if cfg.RetryDelay != "" {

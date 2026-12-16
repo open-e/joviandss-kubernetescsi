@@ -4,78 +4,98 @@ import (
 	"strings"
 	"testing"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 )
 
-// The ID of a volume that comes in through a CSI request is checked against
-// the rules the appliance has for a name, and refused with InvalidArgument
-// when it breaks them.
+// The ID of a volume that comes in through a CSI request is read in the
+// forms the plugin gives a volume. An empty ID is missing; an ID without a
+// prefix the plugin reads is one it cannot have made; an ID with such a
+// prefix and a rest that does not fit it, or of more than 128 bytes, has a
+// bad form.
 func TestVolumeIDFromACSIRequest(t *testing.T) {
 	for _, id := range []string{
-		"vp_pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789",
-		"vb_ORSXG5DJNZTQ----",
-		"vs_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08",
+		"v_pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+		"vh_a_b_MEXGE---", // "a.b"
+		"vx_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08",
 		"v_legacy",
-		"vp_" + strings.Repeat("a", 128), // 131 characters, the longest
+		"v_" + strings.Repeat("a", 126), // 128 characters, the longest
 	} {
-		vd, err := NewVolumeDescFromCSIID(id)
-		if err != nil || vd.VDS() != id || vd.CSIID() != id {
-			t.Errorf("the ID %q is refused: %v", id, err)
+		vd, st := NewVolumeDescFromCSIID(id)
+		if st != jcom.IDOK || vd.VDS() != id || vd.CSIID() != id {
+			t.Errorf("the ID %q is refused: state %d", id, st)
 		}
 	}
-	for what, id := range map[string]string{
-		"an empty ID":           "",
-		"a dot":                 ".",
-		"two dots":              "..",
-		"a slash":               "vp_a/b",
-		"a parent":              "vp_a/../b",
-		"a space":               "vp_a b",
-		"an escaped slash":      "vp_a%2Fb",
-		"a query":               "vp_a?x=1",
-		"a fragment":            "vp_a#b",
-		"a dot in the name":     "vp_a.b",
-		"an equals sign":        "vb_ORSXG5A=",
-		"a letter not in ASCII": "vp_ä",
-		"a line break":          "vp_a\nb",
-		"132 characters":        "vp_" + strings.Repeat("a", 129),
-		"1000 characters":       "vp_" + strings.Repeat("a", 997),
+	for what, c := range map[string]struct {
+		id string
+		st jcom.IDState
+	}{
+		"an empty ID":           {"", jcom.IDMissing},
+		"a dot":                 {".", jcom.IDNotOurs},
+		"two dots":              {"..", jcom.IDNotOurs},
+		"a slash":               {"v_a/b", jcom.IDBadForm},
+		"a parent":              {"v_a/../b", jcom.IDBadForm},
+		"a space":               {"v_a b", jcom.IDBadForm},
+		"an escaped slash":      {"v_a%2Fb", jcom.IDBadForm},
+		"a query":               {"v_a?x=1", jcom.IDBadForm},
+		"a fragment":            {"v_a#b", jcom.IDBadForm},
+		"a dot in the name":     {"v_a.b", jcom.IDBadForm},
+		"an equals sign":        {"vh_a_b_MEXGE===", jcom.IDBadForm},
+		"an earlier release":    {"vp_pvc-1", jcom.IDNotOurs},
+		"its base32 form":       {"vb_MEXGE---", jcom.IDNotOurs},
+		"its hash form":         {"vs_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08", jcom.IDNotOurs},
+		"a letter not in ASCII": {"v_ä", jcom.IDBadForm},
+		"a line break":          {"v_a\nb", jcom.IDBadForm},
+		"129 characters":        {"v_" + strings.Repeat("a", 127), jcom.IDBadForm},
+		"1000 characters":       {"v_" + strings.Repeat("a", 997), jcom.IDBadForm},
+		"no prefix":             {"backup-volume", jcom.IDNotOurs}, // a name the appliance takes
 	} {
-		vd, err := NewVolumeDescFromCSIID(id)
-		if err == nil || vd != nil || status.Code(err) != codes.InvalidArgument {
-			t.Errorf("%s: the ID %q is taken, error %v", what, id, err)
+		vd, st := NewVolumeDescFromCSIID(c.id)
+		if st != c.st || vd != nil {
+			t.Errorf("%s: the ID %q has the state %d, want %d", what, c.id, st, c.st)
 		}
-	}
-	// a name the appliance takes, in a form the plugin does not make
-	if _, err := NewVolumeDescFromCSIID("backup-volume"); status.Code(err) != codes.InvalidArgument {
-		t.Errorf("an ID without the plugin's prefix: %v", err)
 	}
 }
 
-// The ID of a snapshot that comes in through a CSI request names a snapshot
-// and its volume; one that does not is refused with InvalidArgument.
+// The ID of a snapshot that comes in through a CSI request is its name on
+// the appliance, whoever named it, and names no volume: the descriptor has
+// none. An empty ID is missing; an ID that is no name JovianDSS takes for a
+// snapshot is one the plugin cannot have given.
 func TestSnapshotIDFromACSIRequest(t *testing.T) {
-	vd, err := NewVolumeDescFromVDS("vp_vol")
+	vd, err := NewVolumeDescFromVDS("v_vol")
 	if err != nil {
 		t.Fatal(err)
 	}
 	made := NewSnapshotDescFromName(vd, "snap-1")
-	sd, err := NewSnapshotDescFromCSIID(made.CSIID())
-	if err != nil || sd.SDS() != "sp_snap-1" || sd.GetVD().VDS() != "vp_vol" {
-		t.Fatalf("the ID %q of a snapshot the plugin made: %v", made.CSIID(), err)
+	if made.CSIID() != "s_snap-1" || made.SDS() != "s_snap-1" {
+		t.Fatalf("the ID of the snapshot snap-1 is %q, its name %q; want s_snap-1 for both", made.CSIID(), made.SDS())
 	}
-	for what, id := range map[string]string{
-		"an empty ID":                      "",
-		"a dot":                            ".",
-		"two dots":                         "..",
-		"no volume part":                   "sp_snap-1",
-		"a volume part that is not base64": "sp_snap-1_!!!",
-		"a volume part that is no volume":  "sp_snap-1_YmFja3Vw", // "backup"
-		"text":                             "next page please",
+	sd, st := NewSnapshotDescFromCSIID(made.CSIID())
+	if st != jcom.IDOK || sd.SDS() != "s_snap-1" || sd.CSIID() != "s_snap-1" || sd.Name() != "snap-1" || sd.GetVD() != nil {
+		t.Fatalf("the ID %q of a snapshot the plugin made: %+v, state %d", made.CSIID(), sd, st)
+	}
+	for _, id := range []string{"zz_x", "a.b:c", "s_", "sh_a_1", "sp_daily_dnBfYWJj", "next page please", strings.Repeat("a", 128)} {
+		sd, st := NewSnapshotDescFromCSIID(id)
+		if st != jcom.IDOK || sd.SDS() != id || sd.CSIID() != id || sd.Name() != id {
+			t.Errorf("the ID %q is refused: state %d", id, st)
+		}
+	}
+	for what, c := range map[string]struct {
+		id string
+		st jcom.IDState
+	}{
+		"an empty ID":    {"", jcom.IDMissing},
+		"a dot":          {".", jcom.IDNotOurs},
+		"two dots":       {"..", jcom.IDNotOurs},
+		"an at sign":     {"a@b", jcom.IDNotOurs},
+		"a bracket":      {"b[", jcom.IDNotOurs},
+		"a star":         {"*", jcom.IDNotOurs},
+		"base64":         {"zz_x_dnBfYQ==", jcom.IDNotOurs},
+		"a slash":        {"s_a/b", jcom.IDNotOurs},
+		"129 characters": {strings.Repeat("a", 129), jcom.IDNotOurs},
 	} {
-		sd, err := NewSnapshotDescFromCSIID(id)
-		if err == nil || sd != nil || status.Code(err) != codes.InvalidArgument {
-			t.Errorf("%s: the ID %q is taken, error %v", what, id, err)
+		sd, st := NewSnapshotDescFromCSIID(c.id)
+		if st != c.st || sd != nil {
+			t.Errorf("%s: the ID %q has the state %d, want %d", what, c.id, st, c.st)
 		}
 	}
 }
@@ -102,11 +122,11 @@ func TestGeneratedVolumeNames(t *testing.T) {
 			if len(vds) > 128 {
 				t.Fatalf("a %s name of %d bytes gives the appliance name %q of %d bytes", what, len(name), vds, len(vds))
 			}
-			if err := checkApplianceName(vds); err != nil {
-				t.Fatalf("a %s name of %d bytes gives the appliance name %q: %v", what, len(name), vds, err)
+			if !jcom.PlainName.MatchString(vds) {
+				t.Fatalf("a %s name of %d bytes gives the appliance name %q, which a volume's name cannot be", what, len(name), vds)
 			}
-			if back, err := NewVolumeDescFromCSIID(vd.CSIID()); err != nil || back.VDS() != vds {
-				t.Fatalf("the ID %q of a %s name of %d bytes does not read back: %v", vd.CSIID(), what, len(name), err)
+			if back, st := NewVolumeDescFromCSIID(vd.CSIID()); st != jcom.IDOK || back.VDS() != vds {
+				t.Fatalf("the ID %q of a %s name of %d bytes does not read back: state %d", vd.CSIID(), what, len(name), st)
 			}
 		}
 	}
@@ -118,11 +138,11 @@ func TestGeneratedVolumeNames(t *testing.T) {
 		name string
 		form string
 	}{
-		{"pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789", "vp_"},
-		{strings.Repeat("a", 125), "vp_"}, // the longest plain name
-		{strings.Repeat("a", 126), "vs_"},
-		{strings.Repeat(".", 75), "vb_"}, // its base32 form has 120 characters
-		{strings.Repeat(".", 76), "vs_"}, // and that of 76 bytes has 128
+		{"pvc-0a1b2c3d-4e5f-6789-abcd-ef0123456789", "v_"},
+		{strings.Repeat("a", 126), "v_"}, // the longest plain name
+		{strings.Repeat("a", 127), "vx_"},
+		{strings.Repeat(".", 45), "vh_"}, // its sanitized form has 121 characters
+		{strings.Repeat(".", 46), "vx_"}, // and that of 46 bytes would have 130
 	} {
 		vd, _ := NewVolumeDescFromName(c.name)
 		if !strings.HasPrefix(vd.VDS(), c.form) {

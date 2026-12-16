@@ -17,6 +17,8 @@ under the License.
 
 package common
 
+import "time"
+
 // Plugin name
 // This variable should be consistent with value that is used in StorageClass deffinition
 var PluginName string
@@ -41,6 +43,27 @@ var Version string
 // If nothing is provided, app will try to determine value by scanning
 // machine environment
 var NodeID string
+
+// DiskReadTimeout is how long NodeStageVolume waits for the read of the first
+// 4 KiB of a volume's disk (--diskreadtimeout), within the time of its call.
+var DiskReadTimeout = DefaultDiskReadTimeout
+
+// DefaultDiskReadTimeout is the value of --diskreadtimeout when it is not set.
+const DefaultDiskReadTimeout = 60 * time.Second
+
+// IqnPrefix is the prefix of the names of the plugin's iSCSI targets
+// (--iqnprefix), which has to be the controller's iscsi.iqn.
+var IqnPrefix = DefaultIqnPrefix
+
+// DefaultIqnPrefix is the controller's iscsi.iqn when it is not set.
+const DefaultIqnPrefix = "iqn.csi.2019-04"
+
+// UnmountAttempts is how many refused unmounts an unstage tries, a second
+// apart (--unmountattempts). A value at or below 0 counts as the default.
+var UnmountAttempts = DefaultUnmountAttempts
+
+// DefaultUnmountAttempts is the value of --unmountattempts when it is not set.
+const DefaultUnmountAttempts = 16
 
 // Log level
 var LogLevel string

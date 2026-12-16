@@ -88,9 +88,12 @@ func TestCreateVolumeWhenTheVolumeCannotBeRead(t *testing.T) {
 	l := log.New()
 	l.SetOutput(discardLog{})
 	req := &csi.CreateVolumeRequest{
-		Name:               "pvc-1",
-		CapacityRange:      &csi.CapacityRange{RequiredBytes: 1 << 30},
-		VolumeCapabilities: []*csi.VolumeCapability{{}},
+		Name:          "pvc-1",
+		CapacityRange: &csi.CapacityRange{RequiredBytes: 1 << 30},
+		VolumeCapabilities: []*csi.VolumeCapability{{
+			AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+			AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
+		}},
 	}
 	for what, failure := range readFailures {
 		d := &volumeDriver{err: failure}

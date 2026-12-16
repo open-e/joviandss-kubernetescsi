@@ -121,6 +121,11 @@ func (d *CSINFSDriver) CreateVolume(ctx context.Context, pool string, nvd *Volum
 	return d.createShare(ctx, pool, name)
 }
 
+// ResizeVolume sets the quota of the NAS volume, as CreateVolume sets it.
+func (d *CSINFSDriver) ResizeVolume(ctx context.Context, pool string, vd *VolumeDesc, size int64) jrest.RestError {
+	return d.re.SetNASVolumeQuota(ctx, pool, vd.VDS(), size)
+}
+
 // createShare makes the NFS share of the NAS volume name, with the path
 // <pool>/<name>/<name>. When the appliance answers that a share of that
 // name exists, the share is read, and it is taken as this volume's own only
@@ -450,7 +455,7 @@ func (d *CSINFSDriver) ListAllSnapshots(ctx context.Context, pool string, maxret
 		func(s jrest.ResourceNASSnapshotShort) string { return s.Name },
 		sameNASSnapshot,
 		func(s jrest.ResourceNASSnapshotShort) bool {
-			return d.ownSnapshot(s) && ownSnapshotNames(l, s.Parent.Name, s.Name)
+			return d.ownSnapshot(s) && listedSnapshot(l, s.Parent.Name, s.Name)
 		},
 		func(s jrest.ResourceNASSnapshotShort) string { return snapshotsListKey(s.Parent.Name, s.Name) },
 		token, maxret)
@@ -477,7 +482,7 @@ func (d *CSINFSDriver) ListVolumeSnapshots(ctx context.Context, pool string, vid
 		func(s jrest.ResourceNASSnapshotShort) string { return s.Name },
 		sameNASSnapshot,
 		func(s jrest.ResourceNASSnapshotShort) bool {
-			return d.ownSnapshot(s) && ownSnapshotName(l, vid, s.Name)
+			return d.ownSnapshot(s) && listedSnapshot(l, vid.VDS(), s.Name)
 		},
 		func(s jrest.ResourceNASSnapshotShort) string { return keyPart(s.Name) },
 		token, maxret)
@@ -558,6 +563,22 @@ func (d *CSINFSDriver) GetSnapshot(ctx context.Context, pool string, vd LunDesc,
 		}
 		return &gv, nil
 	}
+}
+
+// FindSnapshot does what the iSCSI driver's does, for the snapshots of NAS
+// volumes: found is false when no snapshot of a NAS volume fits.
+func (d *CSINFSDriver) FindSnapshot(ctx context.Context, pool, search string, match func(volume, name string) bool) (snap *jrest.ResourceSnapshotShort, found bool, err jrest.RestError) {
+	ents, err := d.re.SearchSnapshots(ctx, pool, search) // search=<search>, per_page=0
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range ents {
+		if ents[i].Parent.Type != jrest.SnapshotParentNASVolume || !match(ents[i].Parent.Name, ents[i].Name) {
+			continue
+		}
+		return &ents[i], true, nil
+	}
+	return nil, false, nil
 }
 
 func (d *CSINFSDriver) CreateSnapshot(ctx context.Context, pool string, vd *VolumeDesc, sd *SnapshotDesc) jrest.RestError {

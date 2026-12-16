@@ -71,6 +71,22 @@ node2.my-talos-cluster.lan   runtime     Service   ext-iscsid   1         true  
 Listings above show only the extension and service required by the `plugin`; the node lists
 more.
 
+The extension puts `iscsiadm` at `/usr/local/sbin/iscsiadm` on the host. The node manifest
+`deploy/joviandss/iscsi/joviandss-csi-node.yaml` gives the node plugin that path in the
+variable `ISCSIADM_HOST_PATH` of its container `csi-node`, so Talos needs no change there.
+Without the variable, the node plugin finds the tool at that path too, after `/usr/sbin` and
+`/sbin`. Talos has no shell on the host: to see the iSCSI sessions of a node, run
+`iscsiadm` in the node plugin's pod of that node:
+
+```bash
+kubectl exec -n joviandss-csi <node plugin pod> -c csi-node -- iscsiadm -m session
+```
+
+The node plugin's flags `--iqnprefix`, `--diskreadtimeout` and `--unmountattempts` are the
+same on Talos, see [Flags of the node plugin](install.md#flags-of-the-node-plugin). Before
+you upgrade from an earlier release, read
+[Upgrade from an earlier release](install.md#upgrade-from-an-earlier-release).
+
 ## 2. Machine configuration patches
 
 Two patches are needed, both in `deploy/talos/`:

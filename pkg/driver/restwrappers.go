@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 
+	jcom "github.com/open-e/joviandss-kubernetescsi/pkg/common"
 	jrest "github.com/open-e/joviandss-kubernetescsi/pkg/rest"
 )
 
@@ -47,7 +48,10 @@ func isIntermediate(name string) bool {
 
 // isCSISnapshot reports whether a snapshot has a name the plugin gives to a
 // CSI snapshot.
-func isCSISnapshot(name string) bool { return name != "" && IsSDS(name) }
+func isCSISnapshot(name string) bool {
+	_, _, err := jcom.CSINameOf("s", name)
+	return err == nil
+}
 
 // volumeHasSnapshots is the error of a DeleteVolume on a volume that still
 // has snapshots after the cleanup of the intermediate ones. Its code is

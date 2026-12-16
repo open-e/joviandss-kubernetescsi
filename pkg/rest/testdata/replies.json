@@ -179,6 +179,29 @@
   ]
  },
  {
+  "call": "GetTargetLuns",
+  "type": "ResourceTargetLun",
+  "shape": "items",
+  "file": "replies/GetTargetLuns/01.json",
+  "recorded": "20261107-010938 crude/iscsi-lun.hurl: list",
+  "shows": [
+   "items:some",
+   "lun:0",
+   "mode:wt",
+   "name:set"
+  ]
+ },
+ {
+  "call": "GetTargetLuns",
+  "type": "ResourceTargetLun",
+  "shape": "items",
+  "file": "replies/GetTargetLuns/02.json",
+  "recorded": "20261107-010938 crude/iscsi-lun-delete-volume.hurl: after-list-luns",
+  "shows": [
+   "items:none"
+  ]
+ },
+ {
   "call": "GetNASVolume",
   "type": "ResourceNASVolume",
   "shape": "object",

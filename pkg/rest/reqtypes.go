@@ -116,6 +116,12 @@ type CreateVolumeDescriptor struct {
 	Properties    *CreateVolumeProperties `json:"properties,omitempty"`
 }
 
+// SetVolumeSizeDescriptor is the body of PUT pools/<pool>/volumes/<volume>
+// that sets the size of a volume: the size in bytes, as a string of digits.
+type SetVolumeSizeDescriptor struct {
+	Size string `json:"size"`
+}
+
 type DeleteVolumeDescriptor struct {
 	RecursivelyChildren *bool `json:"recursively_children,omitempty"`
 	ForceUmount         *bool `json:"force_umount,omitempty"`
@@ -219,6 +225,13 @@ type CreateNASVolumeDescriptor struct {
 	Atime          *AtimeSetting `json:"atime,omitempty"`
 	SecondaryCache *CacheSetting `json:"secondarycache,omitempty"`
 	Name           string        `json:"name"`
+}
+
+// SetNASVolumeQuotaDescriptor is the body of PUT
+// pools/<pool>/nas-volumes/<dataset> that sets the quota of a NAS volume:
+// the quota in bytes, as a string of digits.
+type SetNASVolumeQuotaDescriptor struct {
+	Quota string `json:"quota"`
 }
 
 type DeleteNASVolumeDescriptor struct {

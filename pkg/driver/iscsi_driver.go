@@ -18,7 +18,6 @@ under the License.
 package driver
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -34,57 +33,32 @@ import (
 type CSIISCSiDriver struct {
 	re jrest.RestEndpoint
 	l  *logrus.Entry
+	// blockSize is the setting blocksize of the iscsi section, sent with
+	// every volume create (question 105)
+	blockSize int64
 }
 
-func (d *CSIISCSiDriver) cloneLUN(ctx context.Context, pool string, source LunDesc, clone LunDesc, snap *SnapshotDesc) jrest.RestError {
-	l := jcom.LFC(ctx)
-	l = l.WithFields(logrus.Fields{
-		"proto":   "iSCSI",
-		"func":    "cloneLUN",
-		"section": "driver",
-	})
-
-	l.Debugf("Start cloning")
-
-	var sds string
-	if snap == nil {
-		snapdata := jrest.CreateSnapshotDescriptor{SnapshotName: clone.VDS()}
-
-		if err := d.re.CreateSnapshot(ctx, pool, source.VDS(), &snapdata); err != nil {
-			code := err.GetCode()
-			if code != jrest.RestErrorResourceExists {
-				return err
-			}
-			// TODO: check if specific snapshot have clones, if it does and name of clone
-			//	is the same as name of the clone, then return error
-			//	if there are no clones snapshot have to be deleteted and recreated
-		}
-		sds = clone.VDS()
-	} else {
-		sds = snap.sds
-	}
-
-	clonedata := jrest.CloneVolumeDescriptor{Name: clone.VDS(), Snapshot: sds}
-	err := d.re.CreateClone(ctx, pool, source.VDS(), clonedata)
-	return err
-}
-
+// CreateVolume makes a zvol of requiredBytes, which the controller chose
+// in whole blocks, with the configured block size; limitBytes is not read.
 func (d *CSIISCSiDriver) CreateVolume(ctx context.Context, pool string, nvd *VolumeDesc, requiredBytes int64, limitBytes int64) jrest.RestError {
-	var volumeSize int64
-	if limitBytes == requiredBytes {
-		volumeSize = limitBytes
-	} else if requiredBytes < minSupportedVolumeSize {
-		volumeSize = minSupportedVolumeSize
-	} else {
-		volumeSize = requiredBytes
-	}
-
 	vd := jrest.CreateVolumeDescriptor{
 		Name: nvd.VDS(),
-		Size: fmt.Sprintf("%d", volumeSize),
+		Size: fmt.Sprintf("%d", requiredBytes),
+	}
+	// JovianDSS refuses a blocksize of 0, and takes its own default
+	// without one
+	if d.blockSize > 0 {
+		bs := d.blockSize
+		vd.Blocksize = &bs
 	}
 
 	return d.re.CreateVolume(ctx, pool, vd)
+}
+
+// ResizeVolume sets the size of the zvol. A thin zvol stays thin, and the
+// reservation of a thick one grows with it.
+func (d *CSIISCSiDriver) ResizeVolume(ctx context.Context, pool string, vd *VolumeDesc, size int64) jrest.RestError {
+	return d.re.SetVolumeSize(ctx, pool, vd.VDS(), size)
 }
 
 func (d *CSIISCSiDriver) CreateVolumeFromSnapshot(ctx context.Context, pool string, sd *SnapshotDesc, nvd *VolumeDesc) jrest.RestError {
@@ -92,7 +66,12 @@ func (d *CSIISCSiDriver) CreateVolumeFromSnapshot(ctx context.Context, pool stri
 	return d.re.CreateClone(ctx, pool, sd.ld.VDS(), clonedata)
 }
 
-func (d *CSIISCSiDriver) deleteIntermediateSnapshot(ctx context.Context, pool string, vds string, sds string) (err jrest.RestError) {
+// deleteIntermediateSnapshot deletes the snapshot sds of the volume vds that
+// the clone named clone is made from. A snapshot that the appliance keeps
+// for its one clone, the clone named clone, is that clone's own: the clone
+// exists already. The snapshot takes the clone's name or the hash form of
+// its CSI name (IntermediateSnapshotName), so the two names are given apart.
+func (d *CSIISCSiDriver) deleteIntermediateSnapshot(ctx context.Context, pool string, vds string, sds string, clone string) (err jrest.RestError) {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(logrus.Fields{
 		"func":    "deleteIntermediateSnapshot",
@@ -124,8 +103,8 @@ func (d *CSIISCSiDriver) deleteIntermediateSnapshot(ctx context.Context, pool st
 			} else {
 				// Target volume already created
 				if clones := snap.ClonesNames(); len(clones) == 1 {
-					if clones[0] == sds {
-						return jrest.GetError(jrest.RestErrorResourceExists, fmt.Sprintf("Volume %s created from volume %s already exists", sds, vds))
+					if clones[0] == clone {
+						return jrest.GetError(jrest.RestErrorResourceExists, fmt.Sprintf("Volume %s created from volume %s already exists", clone, vds))
 					}
 				} else {
 					return jrest.GetError(jrest.RestErrorStorageFailureUnknown, fmt.Sprintf("Intermediate snapshot have multiple clones: %+v, that should never happen", clones))
@@ -157,24 +136,32 @@ func (d *CSIISCSiDriver) CreateVolumeFromVolume(ctx context.Context, pool string
 		"section": "driver",
 	})
 
-	snapdata := jrest.CreateSnapshotDescriptor{SnapshotName: nvd.VDS()}
+	// the snapshot the clone is made from, named after it (question 90)
+	isn := IntermediateSnapshotName(pool, vd, nvd)
+	snapdata := jrest.CreateSnapshotDescriptor{SnapshotName: isn}
 
-	if err := d.re.CreateSnapshot(ctx, pool, vd.VDS(), &snapdata); err != nil {
-		code := err.GetCode()
-		// We are not able to create this snapshot for some reason
-
-		// Probably it was already created
-		if code == jrest.RestErrorResourceExists {
-			d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), nvd.VDS())
+	err = d.re.CreateSnapshot(ctx, pool, vd.VDS(), &snapdata)
+	if jrest.ErrCode(err) == jrest.RestErrorResourceExists {
+		// The snapshot carries the new volume's name: an earlier try of this
+		// request left it, or a person or another tool gave a snapshot that
+		// name. It is replaced, and the clone then holds the source's data as
+		// of this call. When the appliance refuses to delete it, nothing is
+		// made (question 64).
+		l.Debugf("Replacing intermediate snapshot %s of volume %s left by an earlier try", isn, vd.VDS())
+		if derr := d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), isn, nvd.VDS()); derr != nil {
+			return derr
 		}
+		err = d.re.CreateSnapshot(ctx, pool, vd.VDS(), &snapdata)
+	}
+	if err != nil {
 		return err
 	}
 
-	clonedata := jrest.CloneVolumeDescriptor{Name: nvd.VDS(), Snapshot: nvd.VDS()}
+	clonedata := jrest.CloneVolumeDescriptor{Name: nvd.VDS(), Snapshot: isn}
 	if err = d.re.CreateClone(ctx, pool, vd.VDS(), clonedata); err != nil {
-		l.Warnf("Unable to create volume %s from snapshot %s of volume %s, because of error %+v. Removing intermediate snapshot", nvd.VDS(), nvd.VDS(), vd.VDS(), err.Error())
+		l.Warnf("Unable to create volume %s from snapshot %s of volume %s, because of error %+v. Removing intermediate snapshot", nvd.VDS(), isn, vd.VDS(), err.Error())
 
-		d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), nvd.VDS())
+		d.deleteIntermediateSnapshot(ctx, pool, vd.VDS(), isn, nvd.VDS())
 		return err
 	}
 
@@ -246,7 +233,9 @@ func (d *CSIISCSiDriver) cleanIntermediateSnapshots(ctx context.Context, pool st
 // the cleanup of intermediate snapshots runs for both, and the delete is
 // sent again when the cleanup leaves no snapshot. A volume that still has
 // snapshots is not deleted: the error names them, and its code is the one
-// the controller answers FailedPrecondition.
+// the controller answers FailedPrecondition. Once the volume is deleted,
+// removeSourceSnapshot deletes the snapshot it was made from when that
+// snapshot's name is in a form of a volume's name.
 func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeDesc) (err jrest.RestError) {
 	l := jcom.LFC(ctx)
 	l = l.WithFields(logrus.Fields{
@@ -254,6 +243,18 @@ func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeD
 		"proto":   "iSCSI",
 		"section": "driver",
 	})
+
+	// The origin of a clone names the intermediate snapshot it was made
+	// from, which goes with it (questions 97 and 121). The origin is read
+	// before the delete, since nothing holds it after.
+	v, gerr := d.re.GetVolume(ctx, pool, vd.VDS())
+	switch jrest.ErrCode(gerr) {
+	case jrest.RestErrorOk:
+	case jrest.RestErrorResourceDNE:
+		return nil
+	default:
+		return gerr
+	}
 
 	// force_umount false: a delete never detaches a zvol from its target;
 	// only DettachVolumeFromTarget does that.
@@ -267,7 +268,7 @@ func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeD
 	case jrest.RestErrorResourceDNE:
 		return nil
 	case jrest.RestErrorOk:
-		return nil
+		return d.removeSourceSnapshot(ctx, pool, vd, v)
 	default:
 		l.Debugf("Unable to delete lun %s, error had happaned %+v", vd.Name(), err.Error())
 		return err
@@ -297,11 +298,45 @@ func (d *CSIISCSiDriver) deleteLUN(ctx context.Context, pool string, vd *VolumeD
 	err = d.re.DeleteVolume(ctx, pool, vd.VDS(), deldata)
 	switch jrest.ErrCode(err) {
 	case jrest.RestErrorOk, jrest.RestErrorResourceDNE:
-		return nil
+		return d.removeSourceSnapshot(ctx, pool, vd, v)
 	case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusyVolumeHasSnapshots:
 		// still refused, with no snapshot to name: the appliance's own words
 		return jrest.GetError(jrest.RestErrorResourceBusy,
 			fmt.Sprintf("Volume %s is dependent upon by: %s", vd.Name(), err.Error()))
+	default:
+		return err
+	}
+}
+
+// removeSourceSnapshot deletes the snapshot that the deleted volume vd was
+// made from when its name is in a form of a volume's name, as a clone's
+// intermediate snapshot is (questions 97 and 121), whoever made it. A
+// snapshot in a snapshot's form, as a CSI snapshot is, stays. The delete
+// sends no recursively_dependents, the one flag that deletes the clones of
+// a snapshot, so it never takes another volume: when other volumes were
+// made from the snapshot, JovianDSS refuses it, the snapshot stays, and the
+// call answers FailedPrecondition. The volume is gone either way, so the
+// retry of the call answers OK. The cleanup of the source's DeleteVolume
+// removes the snapshot once it has no clone only when the plugin reads its
+// name (question 82); another stays until a DeleteSnapshot deletes it.
+func (d *CSIISCSiDriver) removeSourceSnapshot(ctx context.Context, pool string, vd *VolumeDesc, v *jrest.ResourceVolume) jrest.RestError {
+	if v == nil {
+		return nil
+	}
+	ovol, osnap := v.OriginVolume(), v.OriginSnapshot()
+	if ovol == "" || !IsIntermediateSnapshotName(osnap) {
+		return nil
+	}
+	forceUmount := false
+	deldata := jrest.DeleteSnapshotDescriptor{ForceUmount: &forceUmount}
+	err := d.re.DeleteSnapshot(ctx, pool, ovol, osnap, deldata)
+	switch jrest.ErrCode(err) {
+	case jrest.RestErrorOk, jrest.RestErrorResourceDNE:
+		return nil
+	case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusySnapshotHasClones:
+		// ResourceBusy: DeleteVolume answers it FailedPrecondition
+		return jrest.GetError(jrest.RestErrorResourceBusy,
+			fmt.Sprintf("Volume %s is deleted, and the snapshot %s@%s it was made from stays: other volumes were made from it: %s", vd.Name(), ovol, osnap, err.Error()))
 	default:
 		return err
 	}
@@ -370,7 +405,7 @@ func (d *CSIISCSiDriver) ListAllSnapshots(ctx context.Context, pool string, maxr
 		func(s jrest.ResourceSnapshotShort) string { return s.Name },
 		sameSnapshot,
 		func(s jrest.ResourceSnapshotShort) bool {
-			return d.ownSnapshot(s) && ownSnapshotNames(l, s.Parent.Name, s.Name)
+			return d.ownSnapshot(s) && listedSnapshot(l, s.Parent.Name, s.Name)
 		},
 		func(s jrest.ResourceSnapshotShort) string { return snapshotsListKey(s.Parent.Name, s.Name) },
 		token, maxret)
@@ -396,7 +431,9 @@ func (d *CSIISCSiDriver) ListVolumeSnapshots(ctx context.Context, pool string, v
 		},
 		func(s jrest.ResourceSnapshotShort) string { return s.Name },
 		sameSnapshot,
-		func(s jrest.ResourceSnapshotShort) bool { return d.ownSnapshot(s) && ownSnapshotName(l, vid, s.Name) },
+		func(s jrest.ResourceSnapshotShort) bool {
+			return d.ownSnapshot(s) && listedSnapshot(l, vid.VDS(), s.Name)
+		},
 		func(s jrest.ResourceSnapshotShort) string { return keyPart(s.Name) },
 		token, maxret)
 	if err != nil {
@@ -425,9 +462,16 @@ func (d *CSIISCSiDriver) volumeSnapshots(ctx context.Context, pool string, vd *V
 	return snaps, nil
 }
 
-func NewJovianDSSCSIISCSiDriver(cfg *jcom.RestEndpointCfg, l *logrus.Entry) (d CSIDriver, err error) {
+// NewJovianDSSCSIISCSiDriver makes the iSCSI driver. blockSize is the setting
+// blocksize of the iscsi section, which the controller's setup has checked,
+// and which the driver sends with every volume create.
+func NewJovianDSSCSIISCSiDriver(cfg *jcom.RestEndpointCfg, blockSize int64, l *logrus.Entry) (d CSIDriver, err error) {
 	var drvr CSIISCSiDriver
-	jrest.SetupEndpoint(&drvr.re, cfg, l)
+	drvr.blockSize = blockSize
+	// a REST client that cannot be set up fails the start
+	if err = jrest.SetupEndpoint(&drvr.re, cfg, l); err != nil {
+		return nil, err
+	}
 
 	return &drvr, nil
 }
@@ -453,6 +497,12 @@ func (d *CSIISCSiDriver) GetVolume(ctx context.Context, pool string, vd *VolumeD
 			Size:      v.GetSize(),
 			OVolume:   v.OriginVolume(),
 			OSnapshot: v.OriginSnapshot(),
+			BlockSize: v.GetBlockSize(),
+		}
+		// A volume that does not give its block size grows in whole MiB,
+		// which every block size that JovianDSS takes divides.
+		if gv.BlockSize <= 0 {
+			gv.BlockSize = unknownBlockSize
 		}
 		return &gv, nil
 	}
@@ -480,6 +530,27 @@ func (d *CSIISCSiDriver) GetSnapshot(ctx context.Context, pool string, vd LunDes
 		}
 		return &gv, nil
 	}
+}
+
+// FindSnapshot returns the first snapshot of a zvol in the pool, among those
+// whose name matches the requested search and passes match.
+// It is a method of the driver's interface, so
+// the controller can call it. The entry names the snapshot's volume in
+// Parent.Name. found is false when no snapshot of a zvol fits.
+func (d *CSIISCSiDriver) FindSnapshot(ctx context.Context, pool, search string, match func(volume, name string) bool) (snap *jrest.ResourceSnapshotShort, found bool, err jrest.RestError) {
+	ents, err := d.re.SearchSnapshots(ctx, pool, search) // search=<search>, per_page=0
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range ents {
+		// the search ignores case and matches anywhere in a name, and the
+		// list holds the snapshots of NAS volumes as well
+		if ents[i].Parent.Type != jrest.SnapshotParentVolume || !match(ents[i].Parent.Name, ents[i].Name) {
+			continue
+		}
+		return &ents[i], true, nil
+	}
+	return nil, false, nil
 }
 
 func (d *CSIISCSiDriver) CreateSnapshot(ctx context.Context, pool string, vd *VolumeDesc, sd *SnapshotDesc) jrest.RestError {
@@ -515,65 +586,91 @@ func (d *CSIISCSiDriver) DeleteSnapshot(ctx context.Context, pool string, ld Lun
 	deldata := jrest.DeleteSnapshotDescriptor{ForceUmount: &forceUmount}
 
 	err := d.re.DeleteSnapshot(ctx, pool, ld.VDS(), sd.SDS(), deldata)
+	if err == nil {
+		// the snapshot is gone: a successful delete returns no error,
+		// and there is no code to read
+		return nil
+	}
 
-	var dvols []string
-	var dsnaps []string
-	var ncsi []string
-	var msg string
-
-	if err.GetCode() == jrest.RestErrorResourceBusy || err.GetCode() == jrest.RestErrorResourceBusySnapshotHasClones {
-		if clones, rErr := d.re.GetVolumeSnapshotClones(ctx, pool, ld.VDS(), sd.SDS()); rErr != nil {
-			return rErr
-		} else {
-			for _, clone := range clones {
-				if IsSDS(clone.Name) {
-					dsnaps = append(dsnaps, clone.Name)
-				} else if IsVDS(clone.Name) {
-					dvols = append(dvols, clone.Name)
-				} else {
-					ncsi = append(ncsi, clone.Name)
-				}
-			}
-		}
-	} else {
+	if jrest.ErrCode(err) != jrest.RestErrorResourceBusy && jrest.ErrCode(err) != jrest.RestErrorResourceBusySnapshotHasClones {
 		return err
 	}
 
-	if len(dsnaps) > 0 {
-		// force_umount false: a delete never detaches a zvol from its target;
-		// only DettachVolumeFromTarget does that.
-		forceUmount := false
-		delclone := jrest.DeleteVolumeDescriptor{ForceUmount: &forceUmount}
+	clones, rErr := d.re.GetVolumeSnapshotClones(ctx, pool, ld.VDS(), sd.SDS())
+	if rErr != nil {
+		return rErr
+	}
 
-		for _, snapclone := range dsnaps {
-			rErr := d.re.DeleteClone(ctx, pool, ld.VDS(), sd.SDS(), snapclone, delclone)
-			switch jrest.ErrCode(rErr) {
-			case jrest.RestErrorOk:
-			case jrest.RestErrorResourceDNE:
-				// the clone is gone already: nothing is in the way
-			case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusyVolumeHasSnapshots:
-				// the clone has clones or snapshots of its own
-				msg = fmt.Sprintf("Unable to delete snapshot %s with ID %s because it has volume associated with it %s that cant be deleted, please delete physical zvol first", sd.Name(), sd.CSIID(), snapclone)
-				return jrest.GetError(jrest.RestErrorResourceBusy, msg)
-			default:
-				// any other failure keeps its own meaning: a lost
-				// connection is not "busy"
-				return rErr
-			}
+	// the clones that keep the snapshot: every clone that is not an attach
+	// clone, and every attach clone that JovianDSS refuses to delete
+	var keep []string
+	var attach []string
+	for _, clone := range clones {
+		if isAttachClone(clone.Name) {
+			attach = append(attach, clone.Name)
+		} else {
+			keep = append(keep, clone.Name)
 		}
 	}
 
-	msg = fmt.Sprintf("Snapshot %s with ID %s is dependent upon by", sd.Name(), sd.CSIID())
-
-	if len(dvols) > 0 {
-		msg += fmt.Sprintf(" clones: %s", strings.Join(dvols[:], ","))
+	// the attach clones go first, whether or not another clone keeps the
+	// snapshot
+	delclone := jrest.DeleteVolumeDescriptor{ForceUmount: &forceUmount}
+	for _, ac := range attach {
+		rErr := d.re.DeleteClone(ctx, pool, ld.VDS(), sd.SDS(), ac, delclone)
+		switch jrest.ErrCode(rErr) {
+		case jrest.RestErrorOk, jrest.RestErrorResourceDNE:
+			// deleted, or gone already: nothing is in the way
+		case jrest.RestErrorResourceBusy, jrest.RestErrorResourceBusyVolumeHasSnapshots:
+			// the clone has clones or snapshots of its own
+			keep = append(keep, ac)
+		default:
+			// any other failure keeps its own meaning: a lost
+			// connection is not "busy"
+			return rErr
+		}
 	}
-	if len(ncsi) > 0 {
-		msg += fmt.Sprintf(" not CSI related clones: %s", strings.Join(ncsi[:], ","))
+
+	if len(keep) > 0 {
+		msg := fmt.Sprintf("Snapshot %s with ID %s is kept by its clones: %s", sd.Name(), sd.CSIID(), strings.Join(keep, ","))
+		return jrest.GetError(jrest.RestErrorResourceBusy, msg)
 	}
 
-	err = jrest.GetError(jrest.RestErrorResourceBusy, msg)
-	return err
+	return d.re.DeleteSnapshot(ctx, pool, ld.VDS(), sd.SDS(), deldata)
+}
+
+// isAttachClone reports whether a clone of a snapshot is one made to attach
+// that snapshot. Such a clone is named
+// se_<snapshot name>_<base32 of the volume's name>,
+// shv_<sanitized snapshot name>_<base32 of the snapshot name>_<base32 of the volume's name>,
+// or sj_ and the SHA-256 in upper-case hexadecimal. A name with one of these
+// prefixes whose rest does not fit is no attach clone.
+func isAttachClone(name string) bool {
+	switch {
+	case strings.HasPrefix(name, "se_"):
+		rest := name[len("se_"):]
+		i := strings.LastIndex(rest, "_")
+		return i > 0 && jcom.PlainName.MatchString(rest[:i]) && isBase32Name(rest[i+1:])
+	case strings.HasPrefix(name, "shv_"):
+		parts := strings.Split(name[len("shv_"):], "_")
+		n := len(parts)
+		if n < 3 || !isBase32Name(parts[n-1]) {
+			return false
+		}
+		snap, err := jcom.JBase32ToStr(parts[n-2])
+		return err == nil && snap != "" &&
+			jcom.NotPlain.ReplaceAllString(snap, "_") == strings.Join(parts[:n-2], "_")
+	case strings.HasPrefix(name, "sj_"):
+		return jcom.HashName.MatchString(name[len("sj_"):])
+	default:
+		return false
+	}
+}
+
+// isBase32Name reports whether s is the plugin's base32 of a name.
+func isBase32Name(s string) bool {
+	n, err := jcom.JBase32ToStr(s)
+	return err == nil && n != ""
 }
 
 func (d *CSIISCSiDriver) GetPool(ctx context.Context, pool string) (out *jrest.ResourcePool, err jrest.RestError) {
@@ -604,12 +701,8 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 	})
 
 	// We want target name to be uniquee
-	tname := fmt.Sprintf("%x", sha256.Sum256([]byte(ld.VDS())))
+	tname := jcom.TargetNameHash(ld.VDS())
 	iqn := fmt.Sprintf("%s:%s", iqnPrefix, tname)
-
-	if len(tname) > 255 {
-		return nil, jrest.GetError(jrest.RestErrorArgumentIncorrect, fmt.Sprintf("Resulting target name is too long %s", tname))
-	}
 
 	var ctDesc jrest.CreateTargetDescriptor
 	active := true
@@ -646,12 +739,20 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 		code := rErr.GetCode()
 		switch code {
 		case jrest.RestErrorResourceDNEVolume:
-			d.re.DeleteTarget(ctx, pool, tname)
+			// the target was made for a volume that does not exist: it
+			// goes, by the IQN it was made under
+			d.re.DeleteTarget(ctx, pool, iqn)
 			return nil, rErr
-		case jrest.RestErrorResourceBusy:
-			// According to specification from
-			// TODO: check that resource indeed properly assigned and continue if everything is ok
-			l.Debugf("Volume %s already attached", ld.Name())
+		case jrest.RestErrorResourceBusy, jrest.RestErrorResourceExists:
+			// A repeated publish sends the same attach again, and
+			// JovianDSS refuses it: busy, "Volume ... is already used",
+			// in the recordings, or ResourceExists, "LUN 0 is already
+			// used in ..." (question 87). The target's volumes tell
+			// whether this volume is attached already.
+			if aErr := d.attachedAlready(ctx, pool, iqn, ld, lunID, mode, rErr); aErr != nil {
+				return nil, aErr
+			}
+			l.Debugf("Volume %s already attached to target %s as LUN %d in mode %s", ld.Name(), iqn, lunID, mode)
 		default:
 			return nil, rErr
 		}
@@ -661,24 +762,67 @@ func (d *CSIISCSiDriver) PublishVolume(ctx context.Context, pool string, ld LunD
 	iContext["target"] = tname
 	iContext["lun"] = fmt.Sprintf("%d", lunID)
 
-	for i := 0; i < 3; i++ {
-		target, rErr := d.re.GetTarget(ctx, pool, iqn)
+	// wait for the target as long as the call lasts, and 60 seconds at most
+	// for a call that carries no deadline
+	wctx := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		wctx, cancel = context.WithTimeout(ctx, targetWaitWithoutDeadline)
+		defer cancel()
+	}
+	for {
+		target, rErr := d.re.GetTarget(wctx, pool, iqn)
 		switch jrest.ErrCode(rErr) {
 		case jrest.RestErrorOk:
-			if target.Active == true {
+			if target.Active {
 				return &iContext, nil
 			}
-		case jrest.RestErrorResourceDNE:
-			// According to specification from
-			time.Sleep(time.Second)
-			continue
+		case jrest.RestErrorResourceDNETarget:
+			// not there yet
 		default:
-			continue
+			return nil, rErr
+		}
+		select {
+		case <-wctx.Done():
+			return nil, jrest.GetError(jrest.RestErrorRequestTimeout, fmt.Sprintf("Unable to ensure that target %s is up and running: %s", iqn, wctx.Err()))
+		case <-time.After(targetWaitPause):
 		}
 	}
-
-	return nil, jrest.GetError(jrest.RestErrorRequestTimeout, fmt.Sprintf("Unable to ensure that target %s is up and running", iqn))
 }
+
+// attachedAlready tells, after an attach was refused with attachErr,
+// whether the volume ld is on the target iqn as LUN lunID in mode: it
+// answers nil then, and the publish goes on. A volume there in another
+// mode answers ResourceExists, which ControllerPublishVolume answers
+// AlreadyExists, and names both modes. A volume that is not there as that
+// LUN answers attachErr, and a failed read its own error.
+func (d *CSIISCSiDriver) attachedAlready(ctx context.Context, pool string, iqn string, ld LunDesc, lunID int, mode string, attachErr jrest.RestError) jrest.RestError {
+	luns, lErr := d.re.GetTargetLuns(ctx, pool, iqn)
+	if lErr != nil {
+		return lErr
+	}
+	for _, lun := range luns {
+		if lun.Name != ld.VDS() || lun.Lun != int64(lunID) {
+			continue
+		}
+		if lun.Mode == mode {
+			return nil
+		}
+		return jrest.GetError(jrest.RestErrorResourceExists,
+			fmt.Sprintf("Volume %s is published on target %s in mode %s, and the request asks for mode %s", ld.Name(), iqn, lun.Mode, mode))
+	}
+	return attachErr
+}
+
+// targetWaitWithoutDeadline is how long PublishVolume waits for its target
+// when its call carries no deadline: the --timeout that the manifests give
+// the attacher. targetWaitPause is the time between two reads of the
+// target (question 67). Both are variables so that the unit tests can
+// shorten them.
+var (
+	targetWaitWithoutDeadline = 60 * time.Second
+	targetWaitPause           = time.Second
+)
 
 func (d *CSIISCSiDriver) UnpublishVolume(ctx context.Context, pool string, prefix string, ld LunDesc) (rErr jrest.RestError) {
 	l := jcom.LFC(ctx)

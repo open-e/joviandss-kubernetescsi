@@ -23,14 +23,17 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -149,9 +152,9 @@ func TestDeleteAnswered204IsSentOnce(t *testing.T) {
 	}
 }
 
-// tries is 3 and retrydelay 1 s when the configuration does not set them;
-// tries 1 means no second request; a retrydelay that is not a duration is
-// refused by its name.
+// tries is 3, retrydelay 1 s and idletimeout 120 s when the configuration
+// does not set them; tries 1 means no second request; a retrydelay that is
+// not a duration is refused by its name.
 func TestTriesAndRetryDelay(t *testing.T) {
 	l, _ := testLogger()
 	cfg := jcom.RestEndpointCfg{Addrs: []string{"192.0.2.1"}, Port: 82, Prot: "https", IdleTimeOut: "30s"}
@@ -170,6 +173,21 @@ func TestTriesAndRetryDelay(t *testing.T) {
 	}
 	if rp.tries != 5 || rp.retryDelay != 250*time.Millisecond {
 		t.Errorf("tries 5 and retrydelay 250ms read as %d and %s", rp.tries, rp.retryDelay)
+	}
+
+	// a set idletimeout is kept; one not set is 120 s
+	for _, c := range []struct {
+		set  string
+		want time.Duration
+	}{{"30s", 30 * time.Second}, {"", 120 * time.Second}} {
+		cfg.IdleTimeOut = c.set
+		rp = RestProxy{}
+		if err := SetupRestProxy(&rp, &cfg, l); err != nil {
+			t.Fatalf("idletimeout %q: %v", c.set, err)
+		}
+		if got := rp.httpRestProxy.Timeout; got != c.want {
+			t.Errorf("idletimeout %q: request timeout %s, want %s", c.set, got, c.want)
+		}
 	}
 
 	cfg.RetryDelay = "soon"
@@ -195,6 +213,14 @@ func TestTriesAndRetryDelay(t *testing.T) {
 // the client timeout given.
 func endpointFor(t *testing.T, serverURL string, timeout string) (*RestEndpoint, context.Context) {
 	t.Helper()
+	ep, ctx, _ := loggedEndpointFor(t, serverURL, timeout)
+	return ep, ctx
+}
+
+// loggedEndpointFor is endpointFor with the record of what the endpoint
+// logged.
+func loggedEndpointFor(t *testing.T, serverURL string, timeout string) (*RestEndpoint, context.Context, *logRecorder) {
+	t.Helper()
 	u, err := url.Parse(serverURL)
 	if err != nil {
 		t.Fatal(err)
@@ -203,14 +229,36 @@ func endpointFor(t *testing.T, serverURL string, timeout string) (*RestEndpoint,
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, _ := testLogger()
+	l, rec := testLogger()
 	cfg := jcom.RestEndpointCfg{Addrs: []string{u.Hostname()}, Port: port, User: "admin", Pass: testRestPassword,
 		IdleTimeOut: timeout, RetryDelay: "1ms", Insecure: true}
 	var ep RestEndpoint
 	if err := SetupEndpoint(&ep, &cfg, l); err != nil {
 		t.Fatal(err)
 	}
-	return &ep, withTestLogger(context.Background(), l)
+	return &ep, withTestLogger(context.Background(), l), rec
+}
+
+// An endpoint whose configuration has no idletimeout is set up, bounds
+// each request by 120 s and serves its calls (question 11; Testing step
+// 19).
+func TestEndpointWithoutIdleTimeoutServes(t *testing.T) {
+	srv, requests := poolServer(t)
+	ep, ctx, rec := loggedEndpointFor(t, srv.URL, "")
+	if got := ep.rp.httpRestProxy.Timeout; got != 120*time.Second {
+		t.Errorf("without idletimeout: request timeout %s, want 2m0s", got)
+	}
+	if _, err := ep.GetPool(ctx, "Pool-0"); err != nil {
+		t.Errorf("a call of an endpoint without idletimeout: %s", err.Error())
+	}
+	if *requests != 1 {
+		t.Errorf("%d requests reached the appliance, want 1", *requests)
+	}
+	for _, e := range rec.entries {
+		if e.Level <= logrus.WarnLevel {
+			t.Errorf("an endpoint without idletimeout logs at %s: %s", e.Level, e.Message)
+		}
+	}
 }
 
 // A request that gets no reply returns a RestError that names the kind of
@@ -310,7 +358,6 @@ func TestSetupErrorIsReturnedByEveryCall(t *testing.T) {
 		{"addrs", func(cfg *jcom.RestEndpointCfg) { cfg.Addrs = nil }},
 		{"prot", func(cfg *jcom.RestEndpointCfg) { cfg.Prot = "http" }},
 		{"idletimeout", func(cfg *jcom.RestEndpointCfg) { cfg.IdleTimeOut = "soon" }},
-		{"idletimeout", func(cfg *jcom.RestEndpointCfg) { cfg.IdleTimeOut = "" }},
 		{"retrydelay", func(cfg *jcom.RestEndpointCfg) { cfg.RetryDelay = "later" }},
 	} {
 		cfg := good
@@ -621,4 +668,265 @@ func TestMaxReplySizeSetting(t *testing.T) {
 	if err := SetupRestProxy(&rp, &cfg, l); err == nil || !strings.HasPrefix(err.Error(), "maxreplysize:") {
 		t.Errorf("maxreplysize -1: error %v, want one that names the setting", err)
 	}
+}
+
+// The request log line shows whether the connection was reused, and a
+// request that got no reply leaves a line too, with its error.
+func TestRequestLogLineShowsConnection(t *testing.T) {
+	app := newFakeAppliance(t)
+	sendLine := func() string {
+		var lines []string
+		for _, e := range app.log.entries {
+			if e.Level == logrus.DebugLevel && e.Data["func"] == "Send" {
+				lines = append(lines, e.Message)
+			}
+		}
+		app.log.entries = nil
+		if len(lines) != 1 {
+			t.Fatalf("%d request log lines, want 1: %q", len(lines), lines)
+		}
+		return lines[0]
+	}
+	for _, reused := range []bool{false, true} {
+		app.ep.GetPool(app.ctx, "Pool-0")
+		if line, want := sendLine(), fmt.Sprintf(", reused %t)", reused); !strings.Contains(line, ": 200 (") ||
+			!strings.Contains(line, ", local port ") || !strings.HasSuffix(line, want) {
+			t.Errorf("request log line %q, want the status, a local port and %q", line, want)
+		}
+	}
+	app.srv.Close()
+	app.ep.GetPool(app.ctx, "Pool-0")
+	if line := sendLine(); !strings.HasPrefix(line, "GET api/v4/pools/Pool-0: ") || strings.Contains(line, ": 200 (") {
+		t.Errorf("a request without a reply: log line %q, want its error", line)
+	}
+}
+
+// requestLine is one request log line read back into its parts:
+// <method> <path>: <status or error> (<duration>, local port <port>,
+// reused <true or false>).
+type requestLine struct {
+	method, path, outcome string
+	took                  time.Duration
+	port                  string
+	reused                bool
+}
+
+var requestLineForm = regexp.MustCompile(`^(\S+) (\S+): (.+) \((\S+), local port (\S+), reused (true|false)\)$`)
+
+// requestLines reads back the request log lines that rec holds, each of
+// which must be at Debug and of the form of requestLine, and forgets every
+// entry of rec.
+func requestLines(t *testing.T, rec *logRecorder) []requestLine {
+	t.Helper()
+	var lines []requestLine
+	for _, e := range rec.entries {
+		if e.Data["func"] != "Send" {
+			continue
+		}
+		if e.Level != logrus.DebugLevel {
+			t.Errorf("a request log line at %s, want debug: %q", e.Level, e.Message)
+		}
+		m := requestLineForm.FindStringSubmatch(e.Message)
+		if m == nil {
+			t.Errorf("the request log line %q is not <method> <path>: <status> (<duration>, local port <port>, reused <bool>)", e.Message)
+			continue
+		}
+		took, err := time.ParseDuration(m[4])
+		if err != nil {
+			t.Errorf("the request log line %q: the duration: %v", e.Message, err)
+		}
+		lines = append(lines, requestLine{method: m[1], path: m[2], outcome: m[3], took: took, port: m[5], reused: m[6] == "true"})
+	}
+	rec.entries = nil
+	return lines
+}
+
+// oneRequestLine is the one request log line that rec holds.
+func oneRequestLine(t *testing.T, rec *logRecorder) requestLine {
+	t.Helper()
+	lines := requestLines(t, rec)
+	if len(lines) != 1 {
+		t.Fatalf("%d request log lines, want 1: %+v", len(lines), lines)
+	}
+	return lines[0]
+}
+
+// lineServer is an appliance whose replies a test paces. It waits
+// headerPause before the header of a reply, and bodyPause between the
+// header and the body. It resets the connection of the next requests, as
+// many as reset says, once it has read them, and answers them nothing. It
+// keeps the remote port of each request: the local port of the plugin's
+// end of the connection.
+type lineServer struct {
+	srv *httptest.Server
+
+	mu                     sync.Mutex
+	headerPause, bodyPause time.Duration
+	reset                  int
+	ports                  []string
+}
+
+func newLineServer(t *testing.T) *lineServer {
+	t.Helper()
+	pool := successBody(t, "GetPool")
+	snapshots := successBody(t, "GetSnapshotsEntries")
+	s := &lineServer{}
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.ReadAll(r.Body)
+		_, port, _ := net.SplitHostPort(r.RemoteAddr)
+		s.mu.Lock()
+		s.ports = append(s.ports, port)
+		headerPause, bodyPause, reset := s.headerPause, s.bodyPause, s.reset > 0
+		if reset {
+			s.reset--
+		}
+		s.mu.Unlock()
+		if reset {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Errorf("the reset: %v", err)
+				return
+			}
+			tcp := conn.(*tls.Conn).NetConn().(*net.TCPConn)
+			tcp.SetLinger(0) // the close sends a reset, as a peer that drops the connection
+			tcp.Close()
+			return
+		}
+		time.Sleep(headerPause)
+		body := pool
+		if strings.HasSuffix(r.URL.Path, "/snapshots") {
+			body = snapshots
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		time.Sleep(bodyPause)
+		w.Write(body)
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+// set sets the pauses of the next replies and how many of the next
+// requests the server resets.
+func (s *lineServer) set(headerPause, bodyPause time.Duration, reset int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.headerPause, s.bodyPause, s.reset = headerPause, bodyPause, reset
+}
+
+// lastPort is the remote port of the last request the server got.
+func (s *lineServer) lastPort() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ports) == 0 {
+		return "no request"
+	}
+	return s.ports[len(s.ports)-1]
+}
+
+// The request log line of a request that got a reply is one line at
+// Debug: the method, the path with its query string, so that the line of
+// a search shows what was searched for (Testing step 22), the status, the
+// time until the reply's header came, the local port of the connection,
+// as the appliance sees it, and whether the connection was reused; one
+// that the appliance closed is not (Testing step 13).
+func TestRequestLogLineOfAReply(t *testing.T) {
+	s := newLineServer(t)
+	ep, ctx, rec := loggedEndpointFor(t, s.srv.URL, "30s")
+
+	// a reply whose header comes after 100 ms, and its body a second later
+	s.set(100*time.Millisecond, time.Second, 0)
+	start := time.Now()
+	if _, err := ep.GetPool(ctx, "Pool-0"); err != nil {
+		t.Fatal(err.Error())
+	}
+	if took := time.Since(start); took < time.Second {
+		t.Fatalf("the call took %s: the body of the reply did not wait", took)
+	}
+	line := oneRequestLine(t, rec)
+	first := s.lastPort()
+	if line.method != "GET" || line.path != "api/v4/pools/Pool-0" || line.outcome != "200" ||
+		line.took < 100*time.Millisecond || line.took >= time.Second || line.port != first || line.reused {
+		t.Errorf("a first request, its header after 100 ms and its body 1 s later: %+v; want GET api/v4/pools/Pool-0, 200, 100 ms to 1 s, local port %s, not reused", line, first)
+	}
+
+	// a search goes out on the same connection
+	s.set(0, 0, 0)
+	if _, err := ep.SearchSnapshots(ctx, "Pool-0", "hand 2:a"); err != nil {
+		t.Fatal(err.Error())
+	}
+	line = oneRequestLine(t, rec)
+	if line.method != "GET" || line.path != "api/v4/pools/Pool-0/snapshots?search=hand+2%3Aa&per_page=0" ||
+		line.outcome != "200" || line.port != first || s.lastPort() != first || !line.reused {
+		t.Errorf("a search after it: %+v; want GET api/v4/pools/Pool-0/snapshots?search=hand+2%%3Aa&per_page=0, 200, local port %s, reused", line, first)
+	}
+
+	// the appliance closes the connection: the next request opens another
+	s.srv.CloseClientConnections()
+	if _, err := ep.GetPool(ctx, "Pool-0"); err != nil {
+		t.Fatal(err.Error())
+	}
+	line = oneRequestLine(t, rec)
+	if line.outcome != "200" || line.port != s.lastPort() || line.reused {
+		t.Errorf("a request after the appliance closed the connection: %+v; want 200, local port %s, not reused", line, s.lastPort())
+	}
+}
+
+// A request that got no reply leaves its request log line too, with its
+// error in place of the status (Testing step 13): a connection reset once
+// the appliance read the request, on a new connection and on a reused
+// one, which is the case of
+// bug_plugin_rest_reused_connection_reset_after_slow_request; a request
+// that outlasts idletimeout; and a refused connection, which has no local
+// port.
+func TestRequestLogLineOfARequestWithoutAReply(t *testing.T) {
+	s := newLineServer(t)
+	ep, ctx, rec := loggedEndpointFor(t, s.srv.URL, "30s")
+	check := func(what string, err RestError, line requestLine, method, path, port string, reused bool) {
+		t.Helper()
+		if err == nil {
+			t.Errorf("%s: the call succeeds", what)
+		}
+		if _, isStatus := strconv.Atoi(line.outcome); isStatus == nil || line.outcome == "" {
+			t.Errorf("%s: the log line shows %q, want the error of the request", what, line.outcome)
+		}
+		if line.method != method || line.path != path || line.port != port || line.reused != reused {
+			t.Errorf("%s: %+v; want %s %s, local port %s, reused %t", what, line, method, path, port, reused)
+		}
+	}
+
+	s.set(0, 0, 1)
+	_, err := ep.GetPool(ctx, "Pool-0")
+	check("a reset on a new connection", err, oneRequestLine(t, rec), "GET", "api/v4/pools/Pool-0", s.lastPort(), false)
+
+	s.set(0, 0, 0)
+	if _, err := ep.GetPool(ctx, "Pool-0"); err != nil {
+		t.Fatal(err.Error())
+	}
+	if line := oneRequestLine(t, rec); line.outcome != "200" || line.reused {
+		t.Fatalf("a request after the reset: %+v; want 200 on a new connection", line)
+	}
+	port := s.lastPort()
+	s.set(0, 0, 1)
+	err = ep.CreateVolume(ctx, "Pool-0", CreateVolumeDescriptor{Name: "v", Size: "1073741824"})
+	check("a reset of a POST on a reused connection", err, oneRequestLine(t, rec), "POST", "api/v4/pools/Pool-0/volumes", port, true)
+	if s.lastPort() != port {
+		t.Errorf("the POST reached the appliance from the port %s, want %s", s.lastPort(), port)
+	}
+
+	slow, slowCtx, slowRec := loggedEndpointFor(t, s.srv.URL, "100ms")
+	s.set(500*time.Millisecond, 0, 0)
+	_, err = slow.GetPool(slowCtx, "Pool-0")
+	line := oneRequestLine(t, slowRec)
+	check("a request that outlasts idletimeout", err, line, "GET", "api/v4/pools/Pool-0", s.lastPort(), false)
+	if line.took < 100*time.Millisecond {
+		t.Errorf("a request that outlasts an idletimeout of 100 ms took %s", line.took)
+	}
+
+	closed := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	refused, refusedCtx, refusedRec := loggedEndpointFor(t, closed.URL, "30s")
+	closed.Close()
+	_, err = refused.GetPool(refusedCtx, "Pool-0")
+	check("a refused connection", err, oneRequestLine(t, refusedRec), "GET", "api/v4/pools/Pool-0", "none", false)
 }

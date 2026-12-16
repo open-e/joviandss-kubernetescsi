@@ -617,6 +617,13 @@ var createVolumeErrors = []errorEntry{
 	notInSpecResourceExistsErrno100,
 }
 
+// SetVolumeSize, PUT pools/<poolname>/volumes/<volumename>, with the size
+// alone. Only a grow was recorded, and the plugin sends no other.
+var setVolumeSizeErrors = []errorEntry{
+	kindZfsResourceError1ZfsResourceNotFoundInThis_3b952d.means(RestErrorResourceDNE), // the volume is missing, as for its GET
+	kindValidationError_6317af.means(RestErrorFailureUnknown),
+}
+
 // DeleteVolume, DELETE pools/<poolname>/volumes/<volumename>.
 var deleteVolumeErrors = []errorEntry{
 	kindUnicodeDecodeErrorUtfCodecCanTDecodeByte.means(RestErrorFailureUnknown),
@@ -808,6 +815,14 @@ var attachVolumeToTargetErrors = []errorEntry{
 	kindValidationError_6317af.means(RestErrorFailureUnknown),
 }
 
+// GetTargetLuns, GET pools/<poolname>/san/iscsi/targets/<targetname>/luns.
+var getTargetLunsErrors = []errorEntry{
+	// before these, whose patterns match this message too:
+	//   ItemNotFoundErrorTargetNotExists
+	kindItemNotFoundErrorTargetPartitionNotExists.means(RestErrorResourceDNEPool), // the pool is missing
+	kindItemNotFoundErrorTargetNotExists.means(RestErrorResourceDNETarget),        // the target is missing
+}
+
 // DettachVolumeFromTarget, DELETE pools/<poolname>/san/iscsi/targets/<targetname>/luns/<zvol>.
 var dettachVolumeFromTargetErrors = []errorEntry{
 	// before these, whose patterns match this message too:
@@ -847,6 +862,15 @@ var createNASVolumeErrors = []errorEntry{
 	// not in the spec
 	notInSpecResourceExistsErrno1,
 	notInSpecResourceExistsErrno100,
+}
+
+// SetNASVolumeQuota, PUT pools/<poolname>/nas-volumes/<datasetname>, with the
+// quota alone. The refusals of a quota (errno 1000 for a suffix or 0, errno
+// 80 below the used space) have no kind in the catalogue yet: each reads as
+// FailureUnknown, the code of an error not in the table.
+var setNASVolumeQuotaErrors = []errorEntry{
+	kindZfsResourceError1ZfsResourceNotFoundInThis_3b952d.means(RestErrorResourceDNE), // the volume is missing, as for its GET
+	kindValidationError_6317af.means(RestErrorFailureUnknown),
 }
 
 // DeleteNASVolume, DELETE pools/<poolname>/nas-volumes/<datasetname>.
@@ -1021,6 +1045,7 @@ var errorCatalogue = map[string][]errorEntry{
 	"GetPool":                      getPoolErrors,
 	"GetVolume":                    getVolumeErrors,
 	"CreateVolume":                 createVolumeErrors,
+	"SetVolumeSize":                setVolumeSizeErrors,
 	"DeleteVolume":                 deleteVolumeErrors,
 	"GetVolumesEntries":            getVolumesEntriesErrors,
 	"GetVolumeSnapshot":            getVolumeSnapshotErrors,
@@ -1035,9 +1060,11 @@ var errorCatalogue = map[string][]errorEntry{
 	"CreateTarget":                 createTargetErrors,
 	"DeleteTarget":                 deleteTargetErrors,
 	"AttachVolumeToTarget":         attachVolumeToTargetErrors,
+	"GetTargetLuns":                getTargetLunsErrors,
 	"DettachVolumeFromTarget":      dettachVolumeFromTargetErrors,
 	"GetNASVolume":                 getNASVolumeErrors,
 	"CreateNASVolume":              createNASVolumeErrors,
+	"SetNASVolumeQuota":            setNASVolumeQuotaErrors,
 	"DeleteNASVolume":              deleteNASVolumeErrors,
 	"GetNASVolumesEntries":         getNASVolumesEntriesErrors,
 	"GetNASVolumeSnapshotsEntries": getNASVolumeSnapshotsEntriesErrors,

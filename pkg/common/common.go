@@ -19,9 +19,11 @@ package common
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base32"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -65,7 +67,7 @@ type RestEndpointCfg struct {
 	// the appliance's own certificate, or the CA that signed it.
 	CAFile string `json:"cafile,omitempty" yaml:"cafile"`
 	// IdleTimeOut is how long the plugin waits for the reply to one request,
-	// a duration such as 30s.
+	// a duration such as 30s: 120s when it is not set.
 	IdleTimeOut string `json:"idletimeout,omitempty" yaml:"idletimeout"`
 	// Tries is how many times a GET answered 204, without data, is sent in
 	// all: 3 when it is not set, 1 for no second request.
@@ -86,6 +88,12 @@ type ISCSIEndpointCfg struct {
 	Iqn   string   `json:"iqn,omitempty" yaml:"iqn"`
 	Addrs []string `json:"addrs,omitempty" yaml:"addrs"`
 	Port  int      `json:"port,omitempty" yaml:"port"`
+	// BlockSize is the block size of every volume the plugin makes without
+	// a source, in bytes: 65536 when it is not set. JovianDSS takes 4096,
+	// 8192, 16384, 32768, 65536, 131072, 262144, 524288 and 1048576, and
+	// the controller's setup refuses any other value. A size such as 64K
+	// fails the read of the configuration.
+	BlockSize int64 `json:"blocksize,omitempty" yaml:"blocksize"`
 }
 
 // NFSEndpointCfg is the nfs section of the configuration.
@@ -189,6 +197,44 @@ func LFC(ctx context.Context) *logrus.Entry {
 	}
 
 	return l
+}
+
+// The rule for the name of an iSCSI target: lower case only, which the
+// appliance does not require but the plugin keeps to, and 220 characters at
+// most, the longest name seen accepted.
+const maxTargetName = 220
+
+var targetNameRegexp = regexp.MustCompile(`^[a-z0-9]([a-z0-9.:-]*[a-z0-9])?$`)
+
+// CheckIQNPrefix validates the controller or node setting at setup. The plugin
+// builds the name of a target as <prefix>:<hash>, where the hash is 64
+// lower-case hex digits, so the setting decides whether the name meets the
+// rule for target names.
+func CheckIQNPrefix(setting, prefix string) error {
+	if !targetNameRegexp.MatchString(prefix) {
+		return status.Errorf(codes.InvalidArgument,
+			"%s: %q is refused: the prefix of a target name holds only a-z, 0-9, '.', ':' and '-', and starts and ends with a letter or a digit", setting, prefix)
+	}
+	if len(prefix)+1+64 > maxTargetName {
+		return status.Errorf(codes.InvalidArgument,
+			"%s: %q is refused: with ':' and the 64 characters of the hash a target name would have %d characters, and it has at most %d",
+			setting, prefix, len(prefix)+1+64, maxTargetName)
+	}
+	return nil
+}
+
+// TargetNameHash is the part of a target's name that the driver takes from a
+// volume ID at publish, and the node at unstage: the SHA-256 of the ID in
+// lower-case hexadecimal. The target's name is the IQN prefix, ':' and it.
+func TargetNameHash(volumeID string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(volumeID)))
+}
+
+// TargetName is the whole name of a volume's target: the IQN prefix, ':' and
+// TargetNameHash of the volume ID. The node makes it at unstage with its flag
+// --iqnprefix, which has to be the controller's iscsi.iqn (question 132).
+func TargetName(prefix string, volumeID string) string {
+	return prefix + ":" + TargetNameHash(volumeID)
 }
 
 // Takes inut string and converts it to JBase64 string
