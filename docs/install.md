@@ -47,7 +47,7 @@ kubectl apply -f ./deploy/joviandss/crdt/volumesnapshots.yaml
 
 [Snapshot controller](https://kubernetes-csi.github.io/docs/snapshot-controller.html) is based on [external snapshoter project](https://github.com/kubernetes-csi/external-snapshotter).
 Keep in mind that `Cluster roler` for `snapshot-controller` is bound to `joviandss-csi-controller-service-account` in definition of `joviandss-csi-controller`,
-therefore possible renaming might require additional changes in `./deploy/joviandss/joviandss-csi-controller.yaml`.
+therefore possible renaming might require additional changes in `./deploy/joviandss/iscsi/joviandss-csi-controller.yaml`.
 
 Original RBAC for `snapshot-controller` been extended with `update` for `resources` `volumesnapshotcontents/status`
 
@@ -69,18 +69,18 @@ kubectl create secret -n joviandss-csi generic jdss-controller-cfg --from-file .
 
 The plugin checks the certificate of the storage. A storage that presents a self-signed certificate needs `cafile` or `insecure` in the `endpoint` section of the config file, and the file that `cafile` names has to be added to the same `secret`: see [Certificate of the storage](configuration.md#certificate-of-the-storage).
 
-Please keep in mind that config file name and secret name are both referenced in `./deploy/joviandss/joviandss-csi-controller.yaml`.
+Please keep in mind that config file name and secret name are both referenced in `./deploy/joviandss/iscsi/joviandss-csi-controller.yaml`.
 
 [TODO]: # Provide detailed description of how config name and secret name affects controller config
 
-And change in config filename and secret name will require appropriate changes in `./deploy/joviandss/joviandss-csi-controller.yaml`.
+And change in config filename and secret name will require appropriate changes in `./deploy/joviandss/iscsi/joviandss-csi-controller.yaml`.
 
 ### 5. Install actual JovianDSS CSI plugin
 
 ``` bash
-kubectl apply -f ./deploy/joviandss/joviandss-csi-controller.yaml
+kubectl apply -f ./deploy/joviandss/iscsi/joviandss-csi-controller.yaml
 
-kubectl apply -f ./deploy/joviandss/joviandss-csi-node.yaml 
+kubectl apply -f ./deploy/joviandss/iscsi/joviandss-csi-node.yaml 
 ```
 
 Before it attaches a volume to a node, the controller looks the node up among the cluster's Node objects, through the Kubernetes API. The shipped ClusterRole of the controller's service account allows `get` on `nodes`. A node that the cluster does not have gets NotFound, and while the Kubernetes API does not answer, or refuses the request, every attach answers Unavailable, with a message that names the node and the cause; the attacher sends it again.

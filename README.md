@@ -18,12 +18,12 @@ The appliance still serves API v3, but the plugin no longer calls it.
 ## Plugin installation
 
 ### iSCSI
-[Here is a guide](doc/install.md) on how user can install iSCSI plugin using `kubectl`.
+[Here is a guide](docs/install.md) on how user can install iSCSI plugin using `kubectl`.
 
 The node plugin runs the host's `iscsiadm`, at the path that the variable `ISCSIADM_HOST_PATH` of the node manifest gives. Its flags are `--iqnprefix`, which has to hold the controller's `iscsi.iqn` (`iqn.csi.2019-04` by default), `--diskreadtimeout` (60 seconds by default), which a node whose iSCSI sessions take longer to recover can raise, and `--unmountattempts` (16 refused unmounts by default). ext4 is the only file system of the iSCSI build. See [Flags of the node plugin](docs/install.md#flags-of-the-node-plugin) and [Volumes and file systems](docs/install.md#volumes-and-file-systems).
 
 ### NFS
-[Here is a guide](doc/install-nfs.md) on how user can install NFS plugin.
+[Here is a guide](docs/install-nfs.md) on how user can install NFS plugin.
 
 The node plugin of the NFS build has the flag `--unmountattempts` (16 refused unmounts by default), see [Flags of the node plugin](docs/install-nfs.md#flags-of-the-node-plugin).
 
@@ -36,9 +36,9 @@ This release names volumes and snapshots in another way, and no longer serves th
 ## Plugin configuration
 
 General plugin configuration gets done by passing config file in form of kubernetes `secret`.
-You can check for example on how to expose config file to plugin in [installation guide](doc/install.md). 
-Check [iSCSI configuration document](doc/configuration.md) to learn about configurational options.
-For NFS please check [nfs installation guide](doc/install-nfs.md) and [NFS configuration document](doc/configuration.md)
+You can check for example on how to expose config file to plugin in [installation guide](docs/install.md). 
+Check [iSCSI configuration document](docs/configuration.md) to learn about configurational options.
+For NFS please check [nfs installation guide](docs/install-nfs.md) and [NFS configuration document](docs/configuration-nfs.md)
 
 ## Deploy iSCSI example applications
 
@@ -102,7 +102,7 @@ kubectl apply -f ./deploy/example/pv-test-pvc-snapshot.yaml
 User can use same approach to for NFS based volumes.
 Examples for NFS volumes can be found in folder:
 ```
-deploy/examples/nfs
+deploy/example/nfs
 ```
 For instance installation of NGINX with NFS can be done by 
 
